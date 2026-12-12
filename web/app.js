@@ -372,9 +372,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Handle initial route
   handleRoute();
 
-  // Real-time clock tick for EPG
+  // Real-time clock tick for EPG and channel list progress bars
   setInterval(updateLiveClock, 1000);
   setInterval(updateNowMarkerPosition, 30000);
+  setInterval(updateChannelListProgress, 15000);
 
   // Real-time progress and now-playing transition check for active player OSD
   setInterval(() => {
@@ -594,6 +595,85 @@ async function loadChannels() {
 
 let channelFilterType = 'all'; // 'all', 'tv', 'radio'
 
+// Sync subtle right-side background logo on a channel card
+function syncChannelCardBgLogo(card, logoUrl) {
+  let bgWrap = card.querySelector('.ch-bg-logo');
+  if (!logoUrl) {
+    if (bgWrap) bgWrap.remove();
+    return;
+  }
+
+  if (!bgWrap) {
+    bgWrap = document.createElement('div');
+    bgWrap.className = 'ch-bg-logo';
+    bgWrap.setAttribute('aria-hidden', 'true');
+    const img = document.createElement('img');
+    img.alt = '';
+    img.loading = 'lazy';
+    img.onerror = () => {
+      bgWrap.style.display = 'none';
+    };
+    bgWrap.appendChild(img);
+    card.insertBefore(bgWrap, card.firstChild);
+  }
+
+  const img = bgWrap.querySelector('img');
+  if (img && img.dataset.logoSrc !== logoUrl) {
+    img.dataset.logoSrc = logoUrl;
+    bgWrap.style.display = '';
+    img.src = logoUrl;
+  }
+}
+
+// Compute 0-100 progress percentage for a channel's current EPG event, or null if unavailable
+function getShowProgressPct(nowPlaying, nowMs = Date.now()) {
+  if (!nowPlaying || !nowPlaying.start_time || !nowPlaying.end_time) return null;
+  const start = new Date(nowPlaying.start_time).getTime();
+  const end = new Date(nowPlaying.end_time).getTime();
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
+  return Math.min(100, Math.max(0, ((nowMs - start) / (end - start)) * 100));
+}
+
+// Sync the bottom live-program progress bar on a channel card
+function syncChannelCardProgress(card, nowPlaying, nowMs = Date.now()) {
+  const pct = getShowProgressPct(nowPlaying, nowMs);
+  let bar = card.querySelector('.ch-progress');
+  if (pct === null) {
+    if (bar) bar.remove();
+    return;
+  }
+
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.className = 'ch-progress';
+    bar.setAttribute('aria-hidden', 'true');
+    const fill = document.createElement('div');
+    fill.className = 'ch-progress-fill';
+    bar.appendChild(fill);
+    card.appendChild(bar);
+  }
+
+  const fill = bar.querySelector('.ch-progress-fill');
+  const widthStr = `${pct.toFixed(2)}%`;
+  if (fill && fill.style.width !== widthStr) {
+    fill.style.width = widthStr;
+  }
+}
+
+// Periodically refresh progress bar widths on rendered channel cards
+function updateChannelListProgress() {
+  const container = document.getElementById('channel-list');
+  if (!container || !channels || channels.length === 0) return;
+  const nowMs = Date.now();
+  const byId = new Map(channels.map(c => [String(c.id), c]));
+  container.querySelectorAll('.channel-card[data-channel-id]').forEach(card => {
+    const ch = byId.get(card.dataset.channelId);
+    if (ch) {
+      syncChannelCardProgress(card, ch.now_playing, nowMs);
+    }
+  });
+}
+
 // Render Channel Sidebar Cards with keyed in-place updates (no DOM flickering or click dropping)
 function renderChannelList(filterText = '', forceReorder = false) {
   const container = document.getElementById('channel-list');
@@ -640,6 +720,7 @@ function renderChannelList(filterText = '', forceReorder = false) {
     }
   });
 
+  const nowMs = Date.now();
   const activeRecordings = (currentTuners || [])
     .filter(t => t.active_recording)
     .map(t => t.active_recording);
@@ -703,6 +784,8 @@ function renderChannelList(filterText = '', forceReorder = false) {
           <div class="ch-now-show">${nowTitle}</div>
         </div>
       `;
+      syncChannelCardBgLogo(card, c.logo_url);
+      syncChannelCardProgress(card, c.now_playing, nowMs);
       container.appendChild(card);
     } else {
       const targetClass = cardClasses.join(' ');
@@ -739,9 +822,11 @@ function renderChannelList(filterText = '', forceReorder = false) {
         }
       }
 
-      // Remove obsolete logo if still present
+      // Sync right-side background logo and remove any obsolete inline logo
       const oldLogo = card.querySelector('.ch-logo-mini');
       if (oldLogo) oldLogo.remove();
+      syncChannelCardBgLogo(card, c.logo_url);
+      syncChannelCardProgress(card, c.now_playing, nowMs);
 
       let statusWrap = card.querySelector('.ch-status-wrap');
       if (!statusWrap) {

@@ -1142,6 +1142,9 @@ body {
 }
 
 .channel-card {
+  position: relative;
+  overflow: hidden;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 0.75rem;
@@ -1322,9 +1325,71 @@ body {
   object-fit: contain;
 }
 
+.ch-bg-logo {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 78px;
+  padding: 0.3rem 0.5rem 0.3rem 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.22;
+  transition: opacity 0.15s ease;
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.8) 45%, #000 100%);
+  mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.8) 45%, #000 100%);
+}
+
+.channel-card:hover .ch-bg-logo,
+.channel-card.active .ch-bg-logo {
+  opacity: 0.34;
+}
+
+.ch-bg-logo img {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  object-position: right center;
+}
+
 .ch-meta {
+  position: relative;
+  z-index: 1;
   flex: 1;
   min-width: 0;
+}
+
+.ch-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.ch-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--accent, #3b82f6);
+  opacity: 0.75;
+  transition: width 0.4s ease;
+}
+
+.channel-card.active .ch-progress-fill {
+  opacity: 1;
+}
+
+.channel-card.is-recording .ch-progress-fill {
+  background: #ef4444;
+  opacity: 0.85;
 }
 
 .ch-top-row {
