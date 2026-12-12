@@ -59,6 +59,8 @@ type Server struct {
 	epgRefreshMu     sync.Mutex
 	epgRefreshCancel context.CancelFunc
 	epgRefreshStatus tuner.EPGRefreshStatus
+	authMu           sync.RWMutex
+	authSessions     map[string]time.Time
 }
 
 type wsClient struct {
@@ -116,6 +118,10 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux, webDir string) {
 	mux.HandleFunc("/api/epg/refresh/stop", s.handleEPGRefreshStop)
 	mux.HandleFunc("/api/epg/refresh/status", s.handleEPGRefreshStatus)
 	mux.HandleFunc("/api/settings", s.handleSettings)
+	mux.HandleFunc("/api/auth/status", s.handleAuthStatus)
+	mux.HandleFunc("/api/auth/unlock", s.handleAuthUnlock)
+	mux.HandleFunc("/api/auth/lock", s.handleAuthLock)
+	mux.HandleFunc("/api/auth/pin", s.handleAuthPin)
 	mux.HandleFunc("/api/tuners/", s.handleTunerAction)
 	mux.HandleFunc("/api/webrtc/offer", s.handleWebRTCOffer)
 	mux.HandleFunc("/api/logos/search", s.handleLogoSearch)
@@ -251,6 +257,9 @@ func (s *Server) handleReorderChannels(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	if !s.requireAdminUnlock(w, r) {
+		return
+	}
 	var order []int64
 	if err := json.NewDecoder(r.Body).Decode(&order); err != nil {
 		jsonError(w, "invalid request body", http.StatusBadRequest)
@@ -278,6 +287,9 @@ func (s *Server) handleChannelDetail(w http.ResponseWriter, r *http.Request) {
 
 	// Handle Logo Routes: /api/channels/{id}/logo...
 	if len(parts) > 1 && parts[1] == "logo" {
+		if !s.requireAdminUnlock(w, r) {
+			return
+		}
 		if len(parts) > 2 {
 			if parts[2] == "set" && r.Method == http.MethodPost {
 				s.handleSetChannelLogo(w, r, id)
@@ -306,6 +318,9 @@ func (s *Server) handleChannelDetail(w http.ResponseWriter, r *http.Request) {
 
 	// Handle Channel Toggle: POST /api/channels/{id}/toggle
 	if len(parts) > 1 && parts[1] == "toggle" && r.Method == http.MethodPost {
+		if !s.requireAdminUnlock(w, r) {
+			return
+		}
 		c, err := s.db.GetChannel(id)
 		if err != nil {
 			jsonError(w, "channel not found", http.StatusNotFound)
@@ -330,6 +345,9 @@ func (s *Server) handleChannelDetail(w http.ResponseWriter, r *http.Request) {
 		jsonResponse(w, http.StatusOK, c)
 
 	case http.MethodPatch, http.MethodPut:
+		if !s.requireAdminUnlock(w, r) {
+			return
+		}
 		c, err := s.db.GetChannel(id)
 		if err != nil {
 			jsonError(w, "channel not found", http.StatusNotFound)
@@ -364,6 +382,9 @@ func (s *Server) handleChannelDetail(w http.ResponseWriter, r *http.Request) {
 		jsonResponse(w, http.StatusOK, c)
 
 	case http.MethodDelete:
+		if !s.requireAdminUnlock(w, r) {
+			return
+		}
 		if err := s.db.DeleteChannel(id); err != nil {
 			jsonError(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -528,6 +549,9 @@ func (s *Server) handleBatchAutoFindLogos(w http.ResponseWriter, r *http.Request
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	if !s.requireAdminUnlock(w, r) {
+		return
+	}
 
 	channels, err := s.db.ListChannels()
 	if err != nil {
@@ -662,6 +686,9 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	if !s.requireAdminUnlock(w, r) {
+		return
+	}
 
 	var req tuner.ScanConfig
 	_ = json.NewDecoder(r.Body).Decode(&req)
@@ -760,6 +787,9 @@ func (s *Server) handleScanPrune(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	if !s.requireAdminUnlock(w, r) {
+		return
+	}
 
 	var req struct {
 		ChannelIDs []int64 `json:"channel_ids"`
@@ -837,15 +867,23 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		delete(settings, settingAdminPinHash)
+		delete(settings, settingAdminPinSalt)
 		jsonResponse(w, http.StatusOK, settings)
 
 	case http.MethodPost:
+		if !s.requireAdminUnlock(w, r) {
+			return
+		}
 		var updates map[string]string
 		if err := json.NewDecoder(r.Body).Decode(&updates); err != nil {
 			jsonError(w, "invalid request", http.StatusBadRequest)
 			return
 		}
 		for k, v := range updates {
+			if k == settingAdminPinHash || k == settingAdminPinSalt {
+				continue
+			}
 			_ = s.db.SetSetting(k, v)
 		}
 		jsonResponse(w, http.StatusOK, map[string]string{"status": "updated"})
@@ -856,6 +894,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleTunerAction(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdminUnlock(w, r) {
+		return
+	}
 	path := strings.TrimPrefix(r.URL.Path, "/api/tuners/")
 	parts := strings.Split(path, "/")
 	tunerID, err := strconv.Atoi(parts[0])
@@ -1944,6 +1985,9 @@ func (s *Server) handleRecordingDetail(w http.ResponseWriter, r *http.Request) {
 
 	// Clear Failed Recordings: POST /api/recordings/clear-failed
 	if len(parts) > 0 && parts[0] == "clear-failed" && r.Method == http.MethodPost {
+		if !s.requireAdminUnlock(w, r) {
+			return
+		}
 		count, err := s.db.ClearFailedRecordings()
 		if err != nil {
 			jsonError(w, err.Error(), http.StatusInternalServerError)
@@ -2077,6 +2121,9 @@ func (s *Server) handleRecordingDetail(w http.ResponseWriter, r *http.Request) {
 		jsonResponse(w, http.StatusOK, rec)
 
 	case http.MethodDelete:
+		if !s.requireAdminUnlock(w, r) {
+			return
+		}
 		rec, err := s.db.GetRecording(id)
 		if err == nil {
 			_ = s.recorder.StopRecording(id)
@@ -3298,6 +3345,9 @@ func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	if !s.requireAdminUnlock(w, r) {
+		return
+	}
 
 	backup, err := s.db.CreateBackupData()
 	if err != nil {
@@ -3357,6 +3407,9 @@ func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if !s.requireAdminUnlock(w, r) {
 		return
 	}
 

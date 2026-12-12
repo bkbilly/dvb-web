@@ -369,6 +369,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
+  // Initialize Admin PIN Lock UI & state
+  setupAdminAuth();
+  loadAuthStatus();
+
   // Handle initial route
   handleRoute();
 
@@ -452,7 +456,11 @@ function switchTab(tabId) {
   } else if (tabId === 'recordings') {
     loadRecordings();
   } else if (tabId === 'settings') {
-    refreshTunerStatus();
+    loadAuthStatus().then(() => {
+      if (!adminAuthState.pin_enabled || adminAuthState.unlocked) {
+        refreshTunerStatus();
+      }
+    });
   } else if (tabId === 'tv') {
     updateMobileVideoHeight();
   }
@@ -7459,8 +7467,14 @@ function initRecordingsFilterControls() {
         true
       );
       if (confirmed) {
+        if (!(await promptPinUnlock('Enter your admin PIN to clear failed recordings.'))) return;
         try {
           const res = await fetch('/api/recordings/clear-failed', { method: 'POST' });
+          if (res.status === 401) {
+            await loadAuthStatus();
+            showToast('🔒 Admin PIN required', 'warning');
+            return;
+          }
           if (res.ok) {
             const data = await res.json();
             showToast(`Cleared ${data.cleared || 0} failed recording(s)`, 'success');
@@ -7639,9 +7653,19 @@ function renderRecordingsList() {
           e.stopPropagation();
           const confirmed = await showConfirm(`Cancel scheduled recording for "${r.title}"?`, 'Cancel Timer', 'Cancel Timer', true);
           if (confirmed) {
-            await fetch(`/api/recordings/${r.id}`, { method: 'DELETE' });
-            showToast('⏱️ Scheduled recording cancelled', 'info');
-            loadRecordings();
+            if (!(await promptPinUnlock('Enter your admin PIN to cancel this scheduled recording.'))) return;
+            const res = await fetch(`/api/recordings/${r.id}`, { method: 'DELETE' });
+            if (res.status === 401) {
+              await loadAuthStatus();
+              showToast('🔒 Admin PIN required', 'warning');
+              return;
+            }
+            if (res.ok) {
+              showToast('⏱️ Scheduled recording cancelled', 'info');
+              loadRecordings();
+            } else {
+              showToast('Failed to cancel scheduled recording', 'danger');
+            }
           }
         };
         schedList.appendChild(card);
@@ -7758,9 +7782,19 @@ function renderRecordingsList() {
           e.stopPropagation();
           const confirmed = await showConfirm(`Delete recording "${r.title}"? This will delete the file from disk.`, 'Delete Recording', 'Delete Permanently', true);
           if (confirmed) {
-            await fetch(`/api/recordings/${r.id}`, { method: 'DELETE' });
-            showToast('🗑 Recording deleted', 'info');
-            loadRecordings();
+            if (!(await promptPinUnlock('Enter your admin PIN to delete this recording.'))) return;
+            const res = await fetch(`/api/recordings/${r.id}`, { method: 'DELETE' });
+            if (res.status === 401) {
+              await loadAuthStatus();
+              showToast('🔒 Admin PIN required', 'warning');
+              return;
+            }
+            if (res.ok) {
+              showToast('🗑 Recording deleted', 'info');
+              loadRecordings();
+            } else {
+              showToast('Failed to delete recording', 'danger');
+            }
           }
         };
 
@@ -8034,4 +8068,268 @@ if (btnEPGRecord) {
       console.error('Error scheduling EPG recording:', e);
     }
   };
+}
+
+
+// ==========================================================
+// ADMIN PIN LOCK (Settings & DVR Deletions)
+// ==========================================================
+let adminAuthState = { pin_enabled: false, unlocked: true };
+let pendingPinResolve = null;
+
+async function loadAuthStatus() {
+  try {
+    const res = await fetch('/api/auth/status');
+    if (res.ok) {
+      adminAuthState = await res.json();
+    }
+  } catch (e) {
+    // Keep existing state on transient errors
+  }
+  applyAdminLockUI();
+  return adminAuthState;
+}
+
+function applyAdminLockUI() {
+  const { pin_enabled, unlocked } = adminAuthState;
+
+  const headerBtn = document.getElementById('btn-admin-lock');
+  if (headerBtn) {
+    headerBtn.classList.toggle('hidden', !pin_enabled);
+    if (pin_enabled) {
+      headerBtn.textContent = unlocked ? '🔓 Unlocked' : '🔒 Locked';
+      headerBtn.classList.toggle('is-unlocked', unlocked);
+      headerBtn.title = unlocked ? 'Click to lock Settings & DVR deletions' : 'Click to unlock with Admin PIN';
+    }
+  }
+
+  const lockOverlay = document.getElementById('settings-lock-overlay');
+  const settingsContainer = document.getElementById('settings-container');
+  const isSettingsLocked = pin_enabled && !unlocked;
+  if (lockOverlay) lockOverlay.classList.toggle('hidden', !isSettingsLocked);
+  if (settingsContainer) settingsContainer.classList.toggle('hidden', isSettingsLocked);
+
+  const settingsNavBtn = document.querySelector('.header-nav .nav-btn[data-tab="settings"]');
+  if (settingsNavBtn) {
+    settingsNavBtn.classList.toggle('hidden', isSettingsLocked);
+  }
+
+  const badge = document.getElementById('pin-status-badge');
+  if (badge) {
+    badge.textContent = pin_enabled ? 'Enabled' : 'Disabled';
+    badge.classList.toggle('badge-pin-enabled', pin_enabled);
+  }
+
+  const currentGroup = document.getElementById('pin-current-group');
+  const removeBtn = document.getElementById('btn-remove-pin');
+  const lockNowBtn = document.getElementById('btn-lock-now');
+  if (currentGroup) currentGroup.classList.toggle('hidden', !pin_enabled);
+  if (removeBtn) removeBtn.classList.toggle('hidden', !pin_enabled);
+  if (lockNowBtn) lockNowBtn.classList.toggle('hidden', !(pin_enabled && unlocked));
+}
+
+async function lockAdminSession() {
+  try {
+    const res = await fetch('/api/auth/lock', { method: 'POST' });
+    if (res.ok) {
+      adminAuthState = await res.json();
+      applyAdminLockUI();
+      if (document.getElementById('tab-settings')?.classList.contains('active')) {
+        window.location.hash = '#/tv';
+      }
+      showToast('🔒 Settings & DVR deletions locked', 'info');
+    }
+  } catch (e) {
+    showToast('Failed to lock session', 'danger');
+  }
+}
+
+function closePinUnlockModal(result = false) {
+  const modal = document.getElementById('pin-unlock-modal');
+  const input = document.getElementById('pin-unlock-input');
+  const errEl = document.getElementById('pin-unlock-error');
+  if (modal) modal.classList.add('hidden');
+  if (input) input.value = '';
+  if (errEl) errEl.classList.add('hidden');
+  if (pendingPinResolve) {
+    const resolve = pendingPinResolve;
+    pendingPinResolve = null;
+    resolve(result);
+  }
+}
+
+function promptPinUnlock(reason = 'Enter your admin PIN to continue.') {
+  if (!adminAuthState.pin_enabled || adminAuthState.unlocked) {
+    return Promise.resolve(true);
+  }
+  const modal = document.getElementById('pin-unlock-modal');
+  const desc = document.getElementById('pin-unlock-desc');
+  const input = document.getElementById('pin-unlock-input');
+  const errEl = document.getElementById('pin-unlock-error');
+  if (!modal) return Promise.resolve(false);
+
+  if (desc) desc.textContent = reason;
+  if (errEl) errEl.classList.add('hidden');
+  if (input) input.value = '';
+  modal.classList.remove('hidden');
+  setTimeout(() => { if (input) input.focus(); }, 30);
+
+  return new Promise((resolve) => {
+    pendingPinResolve = resolve;
+  });
+}
+
+function setupAdminAuth() {
+  const headerBtn = document.getElementById('btn-admin-lock');
+  if (headerBtn) {
+    headerBtn.addEventListener('click', () => {
+      if (adminAuthState.unlocked) {
+        lockAdminSession();
+      } else {
+        promptPinUnlock('Enter your admin PIN to unlock Settings and DVR deletions.');
+      }
+    });
+  }
+
+  const lockNowBtn = document.getElementById('btn-lock-now');
+  if (lockNowBtn) {
+    lockNowBtn.addEventListener('click', lockAdminSession);
+  }
+
+  const settingsLockForm = document.getElementById('settings-lock-form');
+  if (settingsLockForm) {
+    settingsLockForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const input = document.getElementById('settings-lock-pin-input');
+      const pin = input ? input.value : '';
+      if (!pin) return;
+      try {
+        const res = await fetch('/api/auth/unlock', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pin })
+        });
+        if (res.ok) {
+          adminAuthState = await res.json();
+          if (input) input.value = '';
+          applyAdminLockUI();
+          refreshTunerStatus();
+          showToast('🔓 Settings unlocked', 'success');
+        } else {
+          showToast('Incorrect PIN', 'danger');
+          if (input) { input.select(); input.focus(); }
+        }
+      } catch (err) {
+        showToast('Failed to verify PIN', 'danger');
+      }
+    });
+  }
+
+  const pinModal = document.getElementById('pin-unlock-modal');
+  const pinForm = document.getElementById('pin-unlock-form');
+  const closeBtn = document.getElementById('btn-close-pin-modal');
+  const cancelBtn = document.getElementById('btn-cancel-pin-modal');
+
+  if (closeBtn) closeBtn.addEventListener('click', () => closePinUnlockModal(false));
+  if (cancelBtn) cancelBtn.addEventListener('click', () => closePinUnlockModal(false));
+  if (pinModal) {
+    pinModal.addEventListener('click', (e) => {
+      if (e.target === pinModal) closePinUnlockModal(false);
+    });
+  }
+
+  if (pinForm) {
+    pinForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const input = document.getElementById('pin-unlock-input');
+      const errEl = document.getElementById('pin-unlock-error');
+      const pin = input ? input.value : '';
+      try {
+        const res = await fetch('/api/auth/unlock', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pin })
+        });
+        if (res.ok) {
+          adminAuthState = await res.json();
+          applyAdminLockUI();
+          closePinUnlockModal(true);
+          showToast('🔓 Admin unlocked', 'success');
+        } else {
+          if (errEl) errEl.classList.remove('hidden');
+          if (input) { input.select(); input.focus(); }
+        }
+      } catch (err) {
+        if (errEl) errEl.classList.remove('hidden');
+      }
+    });
+  }
+
+  const pinConfigForm = document.getElementById('pin-config-form');
+  if (pinConfigForm) {
+    pinConfigForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const currentInput = document.getElementById('pin-current-input');
+      const newInput = document.getElementById('pin-new-input');
+      const currentPin = currentInput ? currentInput.value : '';
+      const newPin = newInput ? newInput.value.trim() : '';
+
+      if (newPin.length < 4) {
+        showToast('PIN must be at least 4 characters', 'warning');
+        return;
+      }
+      try {
+        const res = await fetch('/api/auth/pin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ current_pin: currentPin, new_pin: newPin })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          adminAuthState = data;
+          if (currentInput) currentInput.value = '';
+          if (newInput) newInput.value = '';
+          applyAdminLockUI();
+          showToast('🔐 Admin PIN saved', 'success');
+        } else {
+          showToast(data.error || 'Failed to update PIN', 'danger');
+        }
+      } catch (err) {
+        showToast('Failed to update PIN', 'danger');
+      }
+    });
+  }
+
+  const removePinBtn = document.getElementById('btn-remove-pin');
+  if (removePinBtn) {
+    removePinBtn.addEventListener('click', async () => {
+      const currentInput = document.getElementById('pin-current-input');
+      const currentPin = currentInput ? currentInput.value : '';
+      if (!currentPin) {
+        showToast('Enter your current PIN to remove PIN protection', 'warning');
+        if (currentInput) currentInput.focus();
+        return;
+      }
+      try {
+        const res = await fetch('/api/auth/pin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ current_pin: currentPin, new_pin: '' })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          adminAuthState = data;
+          if (currentInput) currentInput.value = '';
+          const newInput = document.getElementById('pin-new-input');
+          if (newInput) newInput.value = '';
+          applyAdminLockUI();
+          showToast('PIN protection removed', 'info');
+        } else {
+          showToast(data.error || 'Failed to remove PIN', 'danger');
+        }
+      } catch (err) {
+        showToast('Failed to remove PIN', 'danger');
+      }
+    });
+  }
 }

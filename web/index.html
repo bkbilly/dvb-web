@@ -33,8 +33,9 @@
       <a href="#/settings" class="nav-btn" data-tab="settings">Settings</a>
     </nav>
 
-    <!-- Global Language Picker -->
+    <!-- Global Language Picker & Admin Lock -->
     <div class="header-right">
+      <button id="btn-admin-lock" class="btn-admin-lock hidden" type="button" title="Admin Lock">🔒 Locked</button>
       <label for="global-lang-select" class="lang-label" title="EPG Language">🌐</label>
       <select id="global-lang-select" class="lang-select" title="EPG Language" aria-label="EPG Language">
         <option value="" disabled selected>Loading...</option>
@@ -459,7 +460,18 @@
 
     <!-- TAB 3: SETTINGS & TUNER ADMIN -->
     <section id="tab-settings" class="tab-pane">
-      <div class="settings-container">
+      <div id="settings-lock-overlay" class="settings-lock-overlay hidden">
+        <div class="settings-lock-card">
+          <div class="settings-lock-icon">🔒</div>
+          <h3>Settings Locked</h3>
+          <p class="card-desc">Enter your admin PIN to access tuner, channel, and system settings.</p>
+          <form id="settings-lock-form" class="settings-lock-form">
+            <input type="password" id="settings-lock-pin-input" class="form-input" placeholder="Enter PIN" inputmode="numeric" autocomplete="off" required />
+            <button type="submit" class="btn btn-primary">🔓 Unlock Settings</button>
+          </form>
+        </div>
+      </div>
+      <div class="settings-container" id="settings-container">
         
         <!-- Left Column: Tuners & Hardware Configuration -->
         <div class="settings-col">
@@ -825,6 +837,36 @@
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+
+        <!-- Full-Width Row: Security & PIN Lock -->
+        <div class="settings-col full-width">
+          <div class="settings-card security-pin-card">
+            <div class="card-header">
+              <div class="card-title-group">
+                <h3>🔐 Security &amp; PIN Lock</h3>
+                <span id="pin-status-badge" class="badge badge-system">Disabled</span>
+              </div>
+              <button type="button" id="btn-lock-now" class="btn btn-secondary btn-sm hidden">🔒 Lock Now</button>
+            </div>
+            <p class="card-desc">Protect Settings and DVR recording/schedule deletions with an admin PIN. Live TV, TV Guide, and scheduling remain accessible.</p>
+            <form id="pin-config-form" class="pin-config-form">
+              <div class="pin-form-row">
+                <div class="form-group hidden" id="pin-current-group">
+                  <label for="pin-current-input">Current PIN</label>
+                  <input type="password" id="pin-current-input" class="form-input" placeholder="Current PIN" inputmode="numeric" autocomplete="off" />
+                </div>
+                <div class="form-group">
+                  <label for="pin-new-input">New PIN (min 4 chars)</label>
+                  <input type="password" id="pin-new-input" class="form-input" placeholder="Enter new PIN" inputmode="numeric" autocomplete="new-password" />
+                </div>
+              </div>
+              <div class="pin-form-actions">
+                <button type="submit" class="btn btn-primary btn-sm" id="btn-save-pin">💾 Save PIN</button>
+                <button type="button" class="btn btn-danger btn-sm hidden" id="btn-remove-pin">✕ Remove PIN</button>
+              </div>
+            </form>
           </div>
         </div>
 
@@ -1234,8 +1276,27 @@
     </div>
   </div>
 
+  <!-- Admin PIN Unlock Modal -->
+  <div id="pin-unlock-modal" class="modal hidden">
+    <div class="modal-card pin-unlock-modal-card">
+      <div class="modal-header">
+        <h3>🔒 Admin PIN Required</h3>
+        <button id="btn-close-pin-modal" class="modal-close-btn" type="button">&times;</button>
+      </div>
+      <form id="pin-unlock-form" class="modal-body">
+        <p id="pin-unlock-desc" class="card-desc" style="margin-bottom: 0.75rem;">Enter your admin PIN to continue.</p>
+        <input type="password" id="pin-unlock-input" class="form-input" placeholder="Enter PIN" inputmode="numeric" autocomplete="off" required />
+        <div id="pin-unlock-error" class="pin-unlock-error hidden">Incorrect PIN</div>
+        <div class="modal-actions" style="margin-top: 1rem;">
+          <button type="button" id="btn-cancel-pin-modal" class="btn btn-secondary">Cancel</button>
+          <button type="submit" class="btn btn-primary">🔓 Unlock</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <script src="mpegts.min.js"></script>
   <script src="mock.js"></script>
-  <script src="app.js?v=18"></script>
+  <script src="app.js?v=19"></script>
 </body>
 </html>

@@ -6,7 +6,7 @@
 
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![OS - Linux](https://img.shields.io/badge/OS-Linux-blue?logo=linux&logoColor=white)]()
-[![Go](https://img.shields.io/badge/Go-1.24+-blue?logo=go&logoColor=white)]()
+[![Go](https://img.shields.io/badge/Go-1.26+-blue?logo=go&logoColor=white)]()
 [![GHCR](https://img.shields.io/badge/GHCR-dvb--web-blue?logo=github&logoColor=white)](https://github.com/bkbilly/dvb-web/pkgs/container/dvb-web)
 [![Live Demo](https://img.shields.io/badge/demo-online-brightgreen?logo=github)](https://bkbilly.github.io/dvb-web/)
 
@@ -29,9 +29,13 @@ A fast, lightweight web TV streaming server and DVR for digital broadcast televi
 - 📡 **Real-Time RF Signal Analyzer**: Floating HUD diagnostics for RF signal strength, SNR/quality dB, BER, UNC, and carrier/sync/lock flags (press `S`).
 - 📟 **Teletext & Subtitles**: Retro CRT teletext viewer (press `T`) with index, technical specs, and synchronized subtitles (page 888).
 - 🔴 **HbbTV Interactive Portal**: Seamless access to interactive TV portals and catch-up services on supported channels (press `H`).
-- 📻 **Radio & Multi-Track Audio/Subtitles**: Audio-only radio playback with equalizer display, plus live audio language and subtitle switching.
+- 📻 **Radio & Multi-Track Audio/Subtitles**: Radio playback with station logos and track metadata, plus live audio/subtitle track switching.
 - 🚀 **Hardware Acceleration & Resilient Fallback**: Automatic detection for Intel/AMD VA-API, NVIDIA NVENC, and Raspberry Pi V4L2 M2M, with automatic runtime CPU encoding fallback (`libx264`) if hardware encoders fail.
-- 📅 **Live Multi-Language EPG**: Interactive timeline guide with dynamic broadcast EIT table parsing and full program descriptions.
+- 📅 **Live Multi-Language EPG & Auto-Refresh**: Interactive timeline guide with dynamic EIT parsing, manual refresh, and scheduled background updates.
+- 🖼️ **Channel Logos & Lineup Management**: Search `tv-logo/tv-logos` or upload custom logos, drag-and-drop channel ordering, hide channels, and view live progress bars in the sidebar.
+- 💾 **System Backup & Restore**: Export and restore `.zip` archives of your channels, ordering, settings, logos, and recording schedules.
+- 🔐 **Admin PIN Lock**: Optional PIN protection for Settings and DVR deletions while keeping Live TV and TV Guide open.
+- 📱 **PWA & Mobile Support**: Installable web app with Picture-in-Picture, mobile controls, and configurable background stream auto-stop.
 
 ---
 
@@ -62,41 +66,15 @@ Open **`http://localhost:8080`** in your browser.
 
 ---
 
-### Docker CLI
-
-```bash
-docker run -d \
-  --name dvb-web \
-  --restart unless-stopped \
-  --network host \
-  --device /dev/dvb:/dev/dvb \
-  --device /dev/dri:/dev/dri \
-  -v $(pwd)/data:/app/data \
-  ghcr.io/bkbilly/dvb-web:latest
-```
-
----
-
 ### Build from Source
 
 ```bash
-# Prerequisites: Linux, Go 1.24+, ffmpeg
+# Prerequisites: Linux, Go 1.26+, ffmpeg
 go build -o dvb-web cmd/server/main.go
 ./dvb-web
 ```
 
 > **No physical tuner attached?** Run `./dvb-web -mock` to test with simulated channels and sample EPG data.
-
----
-
-## ⚙️ CLI Arguments
-
-| Flag | Default | Description |
-| :--- | :--- | :--- |
-| `-port` | `8080` | HTTP server port for Web UI, WebRTC, and external streaming |
-| `-data-dir` | `./data` | Directory storing SQLite database (`tv.db`), logos, and recordings |
-| `-web-dir` | `./web` | Directory for web frontend assets (falls back to embedded static assets) |
-| `-mock` | `false` | Enable virtual tuner mode with sample channels and EPG without physical DVB hardware |
 
 ---
 
