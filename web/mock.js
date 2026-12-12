@@ -477,6 +477,35 @@
       });
     }
 
+    if (pathname === '/api/epg/refresh' && method === 'POST') {
+      if (mockEPGRefreshState.running) {
+        return new Response(JSON.stringify({ error: 'EPG refresh is already in progress' }), {
+          status: 409,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      startMockEPGRefresh();
+      return new Response(JSON.stringify(mockEPGRefreshState), {
+        status: 202,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+
+    if (pathname === '/api/epg/refresh/stop' && method === 'POST') {
+      const stopped = stopMockEPGRefresh();
+      return new Response(JSON.stringify({ stopped }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+
+    if (pathname === '/api/epg/refresh/status') {
+      return new Response(JSON.stringify(mockEPGRefreshState), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+
     // E. EPG Query: /api/epg
     if (pathname === '/api/epg') {
       const fromParam = reqUrl.searchParams.get('from');
@@ -889,6 +918,81 @@
   // ==========================================================
   // 3. MOCK WEBSOCKET SIMULATOR
   // ==========================================================
+  let mockEPGRefreshTimer = null;
+  let mockEPGRefreshState = {
+    running: false,
+    progress: 0,
+    current_freq: 0,
+    current_index: 0,
+    total_freqs: 0,
+    channels: [],
+    status_text: ''
+  };
+
+  function broadcastMockWS(payload) {
+    activeMockSockets.forEach(ws => ws._dispatch(payload));
+  }
+
+  function stopMockEPGRefresh() {
+    if (!mockEPGRefreshState.running) return false;
+    if (mockEPGRefreshTimer) {
+      clearTimeout(mockEPGRefreshTimer);
+      mockEPGRefreshTimer = null;
+    }
+    mockEPGRefreshState = {
+      ...mockEPGRefreshState,
+      running: false,
+      status_text: 'EPG refresh stopped'
+    };
+    broadcastMockWS({ event: 'epg_refresh_progress', status: mockEPGRefreshState });
+    return true;
+  }
+
+  function startMockEPGRefresh() {
+    const freqs = [...new Set(MOCK_CHANNELS.filter(c => c.enabled !== false).map(c => c.frequency))];
+    let idx = 0;
+    mockEPGRefreshState = {
+      running: true,
+      progress: 0,
+      current_freq: freqs[0] || 506000000,
+      current_index: 1,
+      total_freqs: freqs.length,
+      channels: [],
+      status_text: 'Starting EPG refresh...'
+    };
+    broadcastMockWS({ event: 'epg_refresh_progress', status: mockEPGRefreshState });
+
+    const step = () => {
+      if (!mockEPGRefreshState.running) return;
+      if (idx >= freqs.length) {
+        mockEPGRefreshState = {
+          ...mockEPGRefreshState,
+          running: false,
+          progress: 100,
+          status_text: 'EPG refresh completed'
+        };
+        broadcastMockWS({ event: 'epg_refresh_progress', status: mockEPGRefreshState });
+        broadcastMockWS({ event: 'epg_update', events: [] });
+        return;
+      }
+      const freq = freqs[idx];
+      const chNames = MOCK_CHANNELS.filter(c => c.frequency === freq).map(c => c.name);
+      mockEPGRefreshState = {
+        running: true,
+        progress: Math.round((idx / freqs.length) * 100),
+        current_freq: freq,
+        current_index: idx + 1,
+        total_freqs: freqs.length,
+        channels: chNames,
+        status_text: `Collecting EPG on ${(freq / 1e6).toFixed(1)} MHz (${idx + 1}/${freqs.length})...`
+      };
+      broadcastMockWS({ event: 'epg_refresh_progress', status: mockEPGRefreshState });
+      idx++;
+      mockEPGRefreshTimer = setTimeout(step, 500);
+    };
+    mockEPGRefreshTimer = setTimeout(step, 250);
+  }
+
   class MockWebSocket {
     constructor(url) {
       this.url = url;

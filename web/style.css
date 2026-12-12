@@ -151,12 +151,17 @@ body {
 .header-right {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.35rem;
 }
 
 .lang-label {
-  font-size: 0.85rem;
+  font-size: 0.9rem;
   color: var(--text-muted);
+  user-select: none;
+}
+
+.lang-select {
+  padding: 0.28rem 0.5rem;
 }
 
 .lang-select, .form-select, .form-input {
@@ -4529,8 +4534,39 @@ a.btn {
     gap: 0.3rem 0.4rem;
   }
 
+  .vol-group {
+    gap: 0;
+    padding: 0.12rem 0.22rem;
+    transition: gap 0.2s ease, padding 0.2s ease;
+  }
+
   .vol-slider {
-    width: 45px;
+    width: 0;
+    opacity: 0;
+    margin: 0;
+    pointer-events: none;
+    overflow: hidden;
+  }
+
+  .vol-group:hover,
+  .vol-group:focus-within,
+  .vol-group.vol-expanded {
+    gap: 0.35rem;
+    padding: 0.12rem 0.45rem 0.12rem 0.25rem;
+  }
+
+  .vol-group:hover .vol-slider,
+  .vol-group:focus-within .vol-slider,
+  .vol-group.vol-expanded .vol-slider {
+    width: 65px;
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .vol-group.is-muted:hover .vol-slider,
+  .vol-group.is-muted:focus-within .vol-slider,
+  .vol-group.is-muted.vol-expanded .vol-slider {
+    opacity: 0.45;
   }
 
   .rec-btn {
@@ -4570,14 +4606,6 @@ a.btn {
 }
 
 @media (max-width: 480px) {
-  .player-spacer {
-    display: none;
-  }
-
-  .vol-slider {
-    width: 42px;
-  }
-
   .player-controls {
     padding: 0.3rem 0.4rem;
     gap: 0.25rem 0.35rem;
@@ -4718,6 +4746,78 @@ a.btn {
   opacity: 0.75;
   margin-left: 0.5rem;
   flex-shrink: 0;
+}
+
+.player-settings-menu {
+  min-width: 230px;
+  padding: 0.35rem;
+}
+
+.player-settings-main,
+.player-settings-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.settings-menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.5rem 0.65rem;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-main);
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.15s ease;
+}
+
+.settings-menu-row:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.settings-menu-row.active {
+  color: var(--accent);
+}
+
+.settings-row-arrow {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.settings-submenu-back {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  width: 100%;
+  padding: 0.45rem 0.6rem;
+  margin-bottom: 0.25rem;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 4px 4px 0 0;
+  background: transparent;
+  color: var(--text-main);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.settings-submenu-back:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.track-menu-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
 }
 
 /* Instant Record Button */

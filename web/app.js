@@ -1537,12 +1537,9 @@ function zapToChannel(channel) {
   updateTimeshiftUI();
 
   // Unmute and ensure volume is up
-  video.muted = false;
-  if (video.volume === 0) video.volume = 1;
-  const btnMute = document.getElementById('btn-mute');
-  if (btnMute) btnMute.textContent = '🔊';
-  const volSlider = document.getElementById('vol-slider');
-  if (volSlider && volSlider.value == 0) volSlider.value = 1;
+  if (currentUIVolume === 0) currentUIVolume = 1;
+  applyPlayerVolume(currentUIVolume, true);
+  syncPlayerMuteUI();
 
   // Show Quick Zap Number
   zapIndicator.textContent = channel.number;
@@ -2027,13 +2024,32 @@ function positionTrackMenu(menu) {
   const update = () => {
     if (!menu || menu.classList.contains('hidden')) return;
     menu.style.transform = '';
+    menu.style.top = '';
+    menu.style.bottom = '';
+    menu.style.maxHeight = '';
 
-    const rect = menu.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return;
-
+    const parentRect = (menu.parentElement || menu).getBoundingClientRect();
     const wrapper = document.getElementById('video-wrapper') || document.body;
     const wrapRect = wrapper.getBoundingClientRect();
     const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+
+    const minTop = isFs ? 8 : Math.max(8, wrapRect.top + 8);
+    const spaceAbove = parentRect.top - 8 - minTop;
+    const spaceBelow = (isFs ? window.innerHeight - 8 : Math.min(window.innerHeight - 8, wrapRect.bottom - 8)) - (parentRect.bottom + 8);
+
+    const rectInitial = menu.getBoundingClientRect();
+    if (rectInitial.height > spaceAbove && spaceBelow > spaceAbove) {
+      menu.style.top = 'calc(100% + 8px)';
+      menu.style.bottom = 'auto';
+      menu.style.maxHeight = `${Math.max(110, Math.floor(spaceBelow))}px`;
+    } else {
+      const availAbove = Math.max(110, Math.floor(parentRect.top - 16));
+      const clamped = isFs ? availAbove : Math.min(availAbove, Math.max(110, Math.floor(parentRect.top - 8 - Math.max(8, wrapRect.top + 8))));
+      menu.style.maxHeight = `${clamped}px`;
+    }
+
+    const rect = menu.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
 
     const minLeft = isFs ? 8 : Math.max(8, wrapRect.left + 8);
     const maxRight = isFs ? (window.innerWidth - 8) : Math.min(window.innerWidth - 8, wrapRect.right - 8);
@@ -2094,14 +2110,7 @@ function setupAspectRatioControl() {
 
   btn.onclick = (e) => {
     e.stopPropagation();
-    const audioMenu = document.getElementById('audio-tracks-menu');
-    const subMenu = document.getElementById('sub-tracks-menu');
-    if (audioMenu) audioMenu.classList.add('hidden');
-    if (subMenu) subMenu.classList.add('hidden');
-    menu.classList.toggle('hidden');
-    if (!menu.classList.contains('hidden')) {
-      positionTrackMenu(menu);
-    }
+    openPlayerSettingsSubmenu(menu, 'Aspect Ratio');
     showPlayerUI();
   };
 
@@ -2127,6 +2136,7 @@ function renderAspectRatioMenu() {
         localStorage.setItem('dvb_aspect_ratio', ar.id);
       } catch (_) {}
       menu.classList.add('hidden');
+      closePlayerSettingsMenu();
       renderAspectRatioMenu();
       showPlayerUI();
     };
@@ -2194,7 +2204,12 @@ function applyAspectRatio(ar) {
     v2.className = `tv-video-stage ${ar.className} ${isNext ? 'video-stage-next' : 'active-stage'}`;
   }
   if (btn) {
-    btn.textContent = ar.label;
+    const labelEl = document.getElementById('aspect-ratio-label');
+    if (labelEl) {
+      labelEl.textContent = ar.label;
+    } else {
+      btn.textContent = ar.label;
+    }
     btn.title = `Aspect Ratio: ${ar.desc}`;
   }
   updateMobileVideoHeight();
@@ -2310,8 +2325,8 @@ function setupPlayerControls() {
   const btnMute = document.getElementById('btn-mute');
 
   const updateVolUI = () => {
-    const isMuted = video.muted || video.volume === 0;
-    btnMute.textContent = isMuted ? '🔇' : (video.volume < 0.5 ? '🔉' : '🔊');
+    const isMuted = video.muted || currentUIVolume === 0;
+    btnMute.textContent = isMuted ? '🔇' : (currentUIVolume < 0.5 ? '🔉' : '🔊');
     const volGroup = document.querySelector('.vol-group');
     if (volGroup) {
       volGroup.classList.toggle('is-muted', isMuted);
@@ -2323,8 +2338,8 @@ function setupPlayerControls() {
   if (savedVol !== null) {
     const vol = parseFloat(savedVol);
     if (!isNaN(vol)) {
-      video.volume = vol;
-      volSlider.value = vol;
+      currentUIVolume = Math.max(0, Math.min(1, vol));
+      applyPlayerVolume(currentUIVolume, false);
     }
   }
   const savedMuted = localStorage.getItem('dvb_player_muted');
@@ -2333,12 +2348,25 @@ function setupPlayerControls() {
   }
   updateVolUI();
 
+  let volExpandTimer = null;
+  const expandVolSliderBriefly = () => {
+    if (!window.matchMedia('(hover: none)').matches || window.innerWidth > 680) return;
+    const volGroup = document.querySelector('.vol-group');
+    if (!volGroup) return;
+    volGroup.classList.add('vol-expanded');
+    if (volExpandTimer) clearTimeout(volExpandTimer);
+    volExpandTimer = setTimeout(() => {
+      volGroup.classList.remove('vol-expanded');
+    }, 3500);
+  };
+
   volSlider.oninput = (e) => {
-    video.volume = parseFloat(e.target.value);
-    video.muted = false;
+    const uiVol = parseFloat(e.target.value);
+    applyPlayerVolume(uiVol, true);
     updateVolUI();
+    expandVolSliderBriefly();
     try {
-      localStorage.setItem('dvb_player_volume', video.volume);
+      localStorage.setItem('dvb_player_volume', currentUIVolume);
       localStorage.setItem('dvb_player_muted', 'false');
     } catch (_) {}
   };
@@ -2346,17 +2374,17 @@ function setupPlayerControls() {
   btnMute.onclick = () => {
     if (video.muted) {
       video.muted = false;
-      if (video.volume === 0) {
-        video.volume = 0.5;
-        volSlider.value = 0.5;
+      if (currentUIVolume === 0) {
+        applyPlayerVolume(0.5, true);
       }
     } else {
       video.muted = true;
     }
     updateVolUI();
+    expandVolSliderBriefly();
     try {
       localStorage.setItem('dvb_player_muted', video.muted ? 'true' : 'false');
-      localStorage.setItem('dvb_player_volume', video.volume);
+      localStorage.setItem('dvb_player_volume', currentUIVolume);
     } catch (_) {}
   };
 
@@ -2497,28 +2525,42 @@ function setupPlayerControls() {
   });
 }
 
-function adjustVolume(delta) {
+let currentUIVolume = 1;
+
+// Human hearing is logarithmic; a power curve makes linear UI % steps sound uniform.
+function toPerceptualVolume(uiVol) {
+  const clamped = Math.max(0, Math.min(1, uiVol));
+  return Math.pow(clamped, 2.2);
+}
+
+function applyPlayerVolume(uiVol, unmute = false) {
+  currentUIVolume = Math.max(0, Math.min(1, Math.round(uiVol * 100) / 100));
+  const actualVol = toPerceptualVolume(currentUIVolume);
   const volSlider = document.getElementById('vol-slider');
-  const btnMute = document.getElementById('btn-mute');
   const v1 = document.getElementById('tv-video');
   const v2 = document.getElementById('tv-video-next');
-  const currentVol = (video ? video.volume : (v1 ? v1.volume : 1));
-  const newVol = Math.max(0, Math.min(1, Math.round((currentVol + delta) * 100) / 100));
 
   if (video) {
-    video.volume = newVol;
-    video.muted = false;
+    video.volume = actualVol;
+    if (unmute) video.muted = false;
   }
   if (v1 && v1 !== video) {
-    v1.volume = newVol;
-    v1.muted = false;
+    v1.volume = actualVol;
+    if (unmute) v1.muted = false;
   }
   if (v2 && v2 !== video) {
-    v2.volume = newVol;
-    v2.muted = false;
+    v2.volume = actualVol;
+    if (unmute) v2.muted = false;
   }
+  if (volSlider) volSlider.value = currentUIVolume;
+}
 
-  if (volSlider) volSlider.value = newVol;
+function adjustVolume(delta) {
+  const btnMute = document.getElementById('btn-mute');
+  const newVol = Math.max(0, Math.min(1, Math.round((currentUIVolume + delta) * 100) / 100));
+
+  applyPlayerVolume(newVol, true);
+
   if (btnMute) btnMute.textContent = newVol === 0 ? '🔇' : (newVol < 0.5 ? '🔉' : '🔊');
   const volGroup = document.querySelector('.vol-group');
   if (volGroup) volGroup.classList.toggle('is-muted', newVol === 0);
@@ -3311,8 +3353,8 @@ function syncPlayerMuteUI() {
   const btnMute = document.getElementById('btn-mute');
   const volGroup = document.querySelector('.vol-group');
   if (!vid) return;
-  const isMuted = vid.muted || vid.volume === 0;
-  if (btnMute) btnMute.textContent = isMuted ? '🔇' : (vid.volume < 0.5 ? '🔉' : '🔊');
+  const isMuted = vid.muted || currentUIVolume === 0;
+  if (btnMute) btnMute.textContent = isMuted ? '🔇' : (currentUIVolume < 0.5 ? '🔉' : '🔊');
   if (volGroup) volGroup.classList.toggle('is-muted', isMuted);
 }
 
@@ -3659,6 +3701,11 @@ function setupKeybindings() {
         toggleFullscreenChannelDrawer(false);
         return;
       }
+      const settingsMenu = document.getElementById('player-settings-menu');
+      if (settingsMenu && !settingsMenu.classList.contains('hidden')) {
+        closePlayerSettingsMenu();
+        return;
+      }
       const shortcutsModal = document.getElementById('shortcuts-modal');
       if (shortcutsModal && !shortcutsModal.classList.contains('hidden')) {
         toggleShortcutsModal(false);
@@ -3706,27 +3753,27 @@ function setupKeybindings() {
 
     const hbbtvModal = document.getElementById('hbbtv-modal');
     if (hbbtvModal && !hbbtvModal.classList.contains('hidden')) {
-      if (e.key === 'h' || e.key === 'H') {
+      if (e.code === 'KeyH') {
         e.preventDefault();
         toggleHbbTV(false);
         return;
       }
-      if (e.key === 'r' || e.key === 'R' || e.key === '1') {
+      if (e.code === 'KeyR' || e.code === 'Digit1' || e.code === 'Numpad1') {
         e.preventDefault();
         sendHbbtvKeyToIframe(403);
         return;
       }
-      if (e.key === 'g' || e.key === 'G' || e.key === '2') {
+      if (e.code === 'KeyG' || e.code === 'Digit2' || e.code === 'Numpad2') {
         e.preventDefault();
         sendHbbtvKeyToIframe(404);
         return;
       }
-      if (e.key === 'y' || e.key === 'Y' || e.key === '3') {
+      if (e.code === 'KeyY' || e.code === 'Digit3' || e.code === 'Numpad3') {
         e.preventDefault();
         sendHbbtvKeyToIframe(405);
         return;
       }
-      if (e.key === 'b' || e.key === 'B' || e.key === '4') {
+      if (e.code === 'KeyB' || e.code === 'Digit4' || e.code === 'Numpad4') {
         e.preventDefault();
         sendHbbtvKeyToIframe(406);
         return;
@@ -3748,27 +3795,34 @@ function setupKeybindings() {
 
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
 
-    if (e.key === '?' || (e.key === '/' && e.shiftKey)) {
+    const noMod = !e.ctrlKey && !e.metaKey && !e.altKey;
+    const digitMatch = (noMod && !e.shiftKey)
+      ? ((e.key >= '0' && e.key <= '9')
+        ? e.key
+        : ((/^Digit[0-9]$/.test(e.code) || /^Numpad[0-9]$/.test(e.code)) ? e.code.slice(-1) : null))
+      : null;
+
+    if (e.key === '?' || (e.code === 'Slash' && e.shiftKey)) {
       e.preventDefault();
       toggleShortcutsModal();
-    } else if ((e.key === 's' || e.key === 'S') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    } else if (e.code === 'KeyS' && noMod) {
       e.preventDefault();
       toggleRFAnalyzer();
-    } else if ((e.key === 'd' || e.key === 'D') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    } else if (e.code === 'KeyD' && noMod) {
       e.preventDefault();
       toggleStreamAnalyzer();
-    } else if ((e.key === 't' || e.key === 'T') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    } else if (e.code === 'KeyT' && noMod) {
       e.preventDefault();
       toggleTeletext();
-    } else if ((e.key === 'h' || e.key === 'H') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    } else if (e.code === 'KeyH' && noMod) {
       e.preventDefault();
       toggleHbbTV();
-    } else if ((e.key === 'c' || e.key === 'C') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    } else if (e.code === 'KeyC' && noMod) {
       if (document.fullscreenElement) {
         e.preventDefault();
         toggleFullscreenChannelDrawer();
       }
-    } else if (e.code === 'Space' || ((e.key === 'k' || e.key === 'K') && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+    } else if (e.code === 'Space' || (e.code === 'KeyK' && noMod)) {
       e.preventDefault();
       toggleTimeshiftPlayPause();
     } else if (e.key === 'ArrowLeft') {
@@ -3777,25 +3831,25 @@ function setupKeybindings() {
     } else if (e.key === 'ArrowRight') {
       e.preventDefault();
       seekTimeshift(10);
-    } else if ((e.key === 'l' || e.key === 'L') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    } else if (e.code === 'KeyL' && noMod) {
       e.preventDefault();
       jumpToLive();
-    } else if ((e.key === 'm' || e.key === 'M') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    } else if (e.code === 'KeyM' && noMod) {
       e.preventDefault();
       document.getElementById('btn-mute').click();
-    } else if (e.key === '+' || e.key === '=') {
+    } else if ((e.key === '+' || e.key === '=' || e.code === 'Equal' || e.code === 'NumpadAdd') && noMod) {
       e.preventDefault();
       adjustVolume(0.05);
-    } else if (e.key === '-' || e.key === '_') {
+    } else if ((e.key === '-' || e.key === '_' || e.code === 'Minus' || e.code === 'NumpadSubtract') && noMod) {
       e.preventDefault();
       adjustVolume(-0.05);
-    } else if (e.key === '[' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    } else if (e.code === 'BracketLeft' && noMod) {
       e.preventDefault();
       adjustSubtitleOffset(-500);
-    } else if (e.key === ']' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    } else if (e.code === 'BracketRight' && noMod) {
       e.preventDefault();
       adjustSubtitleOffset(500);
-    } else if ((e.key === 'a' || e.key === 'A') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    } else if (e.code === 'KeyA' && noMod) {
       e.preventDefault();
       cycleAspectRatio();
     } else if (e.key === 'ArrowUp' || e.key === 'PageUp') {
@@ -3810,24 +3864,24 @@ function setupKeybindings() {
         commitPendingZap();
         return;
       }
-    } else if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+    } else if (e.code === 'KeyF' && noMod && !e.shiftKey) {
       document.getElementById('btn-fullscreen').click();
-    } else if ((e.key === 'i' || e.key === 'I') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+    } else if (e.code === 'KeyI' && noMod && !e.shiftKey) {
       const modal = document.getElementById('epg-modal');
       if (modal && !modal.classList.contains('hidden')) {
         closeEPGModal();
       } else {
         openLiveProgramDetails();
       }
-    } else if ((e.key === 'n' || e.key === 'N') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+    } else if (e.code === 'KeyN' && noMod && !e.shiftKey) {
       const modal = document.getElementById('epg-modal');
       if (modal && !modal.classList.contains('hidden')) {
         closeEPGModal();
       } else {
         openNextProgramDetails();
       }
-    } else if (e.key >= '0' && e.key <= '9') {
-      digitBuffer += e.key;
+    } else if (digitMatch !== null) {
+      digitBuffer += digitMatch;
       zapIndicator.textContent = digitBuffer;
       zapIndicator.classList.remove('hidden');
 
@@ -6397,6 +6451,7 @@ function renderTrackMenus() {
           e.stopPropagation();
           currentAudioTrack = t.index;
           audioMenu.classList.add('hidden');
+          closePlayerSettingsMenu();
           renderTrackMenus();
           switchStreamTracks(activeChannel);
         };
@@ -6405,7 +6460,7 @@ function renderTrackMenus() {
       if (audioBtn) {
         const activeTrack = audioTracks.find(t => t.index === currentAudioTrack) || audioTracks[0];
         const activeDesc = activeTrack ? (activeTrack.language ? activeTrack.language.toUpperCase() : `Audio ${activeTrack.index + 1}`) : 'Audio';
-        audioBtn.textContent = `🎧 ${activeDesc}`;
+        audioBtn.innerHTML = `<span>🎧 Audio Track</span><span class="settings-row-arrow">${activeDesc} ›</span>`;
         audioBtn.classList.add('has-active');
       }
     }
@@ -6428,6 +6483,7 @@ function renderTrackMenus() {
       e.stopPropagation();
       currentSubTrack = -1;
       subMenu.classList.add('hidden');
+      closePlayerSettingsMenu();
       renderTrackMenus();
       switchStreamTracks(activeChannel);
     };
@@ -6443,6 +6499,7 @@ function renderTrackMenus() {
           e.stopPropagation();
           currentSubTrack = s.index;
           subMenu.classList.add('hidden');
+          closePlayerSettingsMenu();
           renderTrackMenus();
           switchStreamTracks(activeChannel);
         };
@@ -6802,43 +6859,143 @@ function switchStreamTracks(channel) {
   }
 }
 
-// Track button click handlers
+// YouTube-style Player Settings Popup Menu
+const btnPlayerSettings = document.getElementById('btn-player-settings');
+const playerSettingsMenu = document.getElementById('player-settings-menu');
+const playerSettingsMain = document.getElementById('player-settings-main');
+const playerSettingsSub = document.getElementById('player-settings-sub');
+const playerSettingsSubTitle = document.getElementById('player-settings-sub-title');
+const btnPlayerSettingsBack = document.getElementById('btn-player-settings-back');
 const btnAudioSelect = document.getElementById('btn-audio-select');
 const btnSubSelect = document.getElementById('btn-sub-select');
 const audioTracksMenu = document.getElementById('audio-tracks-menu');
 const subTracksMenu = document.getElementById('sub-tracks-menu');
 
+function showPlayerSettingsMain() {
+  if (playerSettingsMain) playerSettingsMain.classList.remove('hidden');
+  if (playerSettingsSub) playerSettingsSub.classList.add('hidden');
+  if (audioTracksMenu) audioTracksMenu.classList.add('hidden');
+  if (subTracksMenu) subTracksMenu.classList.add('hidden');
+  const arMenu = document.getElementById('aspect-ratio-menu');
+  if (arMenu) arMenu.classList.add('hidden');
+  syncPlayerSettingsHUDState();
+}
+
+function syncPlayerSettingsHUDState() {
+  const rfOverlay = document.getElementById('rf-analyzer-overlay');
+  const saOverlay = document.getElementById('stream-analyzer-overlay');
+  const btnRF = document.getElementById('btn-hud-rf');
+  const rfState = document.getElementById('hud-rf-state');
+  const btnStream = document.getElementById('btn-hud-stream');
+  const streamState = document.getElementById('hud-stream-state');
+
+  const rfOn = rfOverlay && !rfOverlay.classList.contains('hidden');
+  if (btnRF) btnRF.classList.toggle('active', !!rfOn);
+  if (rfState) rfState.textContent = rfOn ? 'On' : 'Off';
+
+  const saOn = saOverlay && !saOverlay.classList.contains('hidden');
+  if (btnStream) btnStream.classList.toggle('active', !!saOn);
+  if (streamState) streamState.textContent = saOn ? 'On' : 'Off';
+}
+
+function closePlayerSettingsMenu() {
+  if (playerSettingsMenu) playerSettingsMenu.classList.add('hidden');
+  showPlayerSettingsMain();
+}
+
+function openPlayerSettingsSubmenu(menuEl, title) {
+  if (!playerSettingsMenu || !menuEl) return;
+  playerSettingsMenu.classList.remove('hidden');
+  if (playerSettingsMain) playerSettingsMain.classList.add('hidden');
+  if (playerSettingsSub) playerSettingsSub.classList.remove('hidden');
+  if (playerSettingsSubTitle) playerSettingsSubTitle.textContent = title || 'Back';
+  if (audioTracksMenu) audioTracksMenu.classList.add('hidden');
+  if (subTracksMenu) subTracksMenu.classList.add('hidden');
+  const arMenu = document.getElementById('aspect-ratio-menu');
+  if (arMenu) arMenu.classList.add('hidden');
+  menuEl.classList.remove('hidden');
+  positionTrackMenu(playerSettingsMenu);
+}
+
+if (btnPlayerSettings && playerSettingsMenu) {
+  btnPlayerSettings.onclick = (e) => {
+    e.stopPropagation();
+    const isHidden = playerSettingsMenu.classList.contains('hidden');
+    if (isHidden) {
+      showPlayerSettingsMain();
+      playerSettingsMenu.classList.remove('hidden');
+      positionTrackMenu(playerSettingsMenu);
+    } else {
+      closePlayerSettingsMenu();
+    }
+    showPlayerUI();
+  };
+}
+
+if (btnPlayerSettingsBack) {
+  btnPlayerSettingsBack.onclick = (e) => {
+    e.stopPropagation();
+    showPlayerSettingsMain();
+    if (playerSettingsMenu) positionTrackMenu(playerSettingsMenu);
+  };
+}
+
 if (btnAudioSelect && audioTracksMenu) {
   btnAudioSelect.onclick = (e) => {
     e.stopPropagation();
-    const arMenu = document.getElementById('aspect-ratio-menu');
-    if (arMenu) arMenu.classList.add('hidden');
-    if (subTracksMenu) subTracksMenu.classList.add('hidden');
-    audioTracksMenu.classList.toggle('hidden');
-    if (!audioTracksMenu.classList.contains('hidden')) {
-      positionTrackMenu(audioTracksMenu);
-    }
+    openPlayerSettingsSubmenu(audioTracksMenu, 'Audio Track');
+    showPlayerUI();
   };
 }
 
 if (btnSubSelect && subTracksMenu) {
   btnSubSelect.onclick = (e) => {
     e.stopPropagation();
-    const arMenu = document.getElementById('aspect-ratio-menu');
-    if (arMenu) arMenu.classList.add('hidden');
-    if (audioTracksMenu) audioTracksMenu.classList.add('hidden');
-    subTracksMenu.classList.toggle('hidden');
-    if (!subTracksMenu.classList.contains('hidden')) {
-      positionTrackMenu(subTracksMenu);
-    }
+    openPlayerSettingsSubmenu(subTracksMenu, 'Subtitles');
+    showPlayerUI();
   };
 }
 
+const btnTeletextCtrl = document.getElementById('btn-teletext-ctrl');
+if (btnTeletextCtrl) {
+  btnTeletextCtrl.addEventListener('click', () => closePlayerSettingsMenu());
+}
+const btnHbbtvCtrl = document.getElementById('btn-hbbtv-ctrl');
+if (btnHbbtvCtrl) {
+  btnHbbtvCtrl.addEventListener('click', () => closePlayerSettingsMenu());
+}
+const btnHudRF = document.getElementById('btn-hud-rf');
+if (btnHudRF) {
+  btnHudRF.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleRFAnalyzer();
+    syncPlayerSettingsHUDState();
+    closePlayerSettingsMenu();
+  });
+}
+const btnHudStream = document.getElementById('btn-hud-stream');
+if (btnHudStream) {
+  btnHudStream.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleStreamAnalyzer();
+    syncPlayerSettingsHUDState();
+    closePlayerSettingsMenu();
+  });
+}
+
+const repositionOpenSettingsMenu = () => {
+  if (playerSettingsMenu && !playerSettingsMenu.classList.contains('hidden')) {
+    positionTrackMenu(playerSettingsMenu);
+  }
+};
+window.addEventListener('resize', repositionOpenSettingsMenu);
+window.addEventListener('scroll', repositionOpenSettingsMenu, true);
+
 document.addEventListener('click', (e) => {
-  if (audioTracksMenu) audioTracksMenu.classList.add('hidden');
-  if (subTracksMenu) subTracksMenu.classList.add('hidden');
-  const arMenu = document.getElementById('aspect-ratio-menu');
-  if (arMenu) arMenu.classList.add('hidden');
+  const settingsWrap = document.getElementById('player-settings-wrap');
+  if (playerSettingsMenu && (!settingsWrap || !settingsWrap.contains(e.target))) {
+    closePlayerSettingsMenu();
+  }
 
   const videoWrapper = document.getElementById('video-wrapper');
   if (document.fullscreenElement && videoWrapper && videoWrapper.classList.contains('fs-channels-open') && e) {

@@ -29,8 +29,8 @@
 
     <!-- Global Language Picker -->
     <div class="header-right">
-      <label for="global-lang-select" class="lang-label">EPG Language:</label>
-      <select id="global-lang-select" class="lang-select">
+      <label for="global-lang-select" class="lang-label" title="EPG Language">🌐</label>
+      <select id="global-lang-select" class="lang-select" title="EPG Language" aria-label="EPG Language">
         <option value="" disabled selected>Loading...</option>
       </select>
     </div>
@@ -296,28 +296,57 @@
                 <span class="rec-dot">⏺</span> <span class="rec-text">Record</span>
               </button>
 
-              <!-- Audio Track Dropdown -->
-              <div class="track-dropdown-wrap hidden" id="audio-dropdown-wrap">
-                <button id="btn-audio-select" class="ctrl-btn track-select-btn" title="Select Audio Track">🎧 Audio</button>
-                <div id="audio-tracks-menu" class="track-menu hidden"></div>
-              </div>
+              <!-- YouTube-style Player Settings Popup Menu -->
+              <div class="track-dropdown-wrap" id="player-settings-wrap">
+                <button id="btn-player-settings" class="ctrl-btn" title="Player Settings (Audio, Subs, Aspect, Teletext, HbbTV)">⚙️</button>
+                <div id="player-settings-menu" class="track-menu player-settings-menu hidden">
+                  <div id="player-settings-main" class="player-settings-main">
+                    <div class="track-dropdown-wrap hidden" id="audio-dropdown-wrap">
+                      <button id="btn-audio-select" class="settings-menu-row" title="Select Audio Track">
+                        <span>🎧 Audio Track</span>
+                        <span class="settings-row-arrow">›</span>
+                      </button>
+                    </div>
+                    <div class="track-dropdown-wrap hidden" id="sub-dropdown-wrap">
+                      <button id="btn-sub-select" class="settings-menu-row" title="Select Subtitles (Burned In-Sync)">
+                        <span>💬 Subtitles</span>
+                        <span class="settings-row-arrow">›</span>
+                      </button>
+                    </div>
+                    <div class="track-dropdown-wrap" id="aspect-dropdown-wrap">
+                      <button id="btn-aspect-ratio" class="settings-menu-row" title="Select Aspect Ratio">
+                        <span>📐 Aspect Ratio</span>
+                        <span class="settings-row-arrow"><span id="aspect-ratio-label">Auto</span> ›</span>
+                      </button>
+                    </div>
+                    <button id="btn-teletext-ctrl" class="settings-menu-row hidden" title="Teletext Viewer (T)">
+                      <span>📟 Teletext</span>
+                      <span class="settings-row-arrow">TXT</span>
+                    </button>
+                    <button id="btn-hbbtv-ctrl" class="settings-menu-row hidden" title="HbbTV Interactive Portal (H)">
+                      <span><span class="red-dot"></span> HbbTV Portal</span>
+                      <span class="settings-row-arrow">›</span>
+                    </button>
+                    <div class="track-menu-divider"></div>
+                    <button id="btn-hud-rf" class="settings-menu-row" title="Signal / RF Analyzer HUD (S)">
+                      <span>📡 Signal HUD</span>
+                      <span class="settings-row-arrow" id="hud-rf-state">Off</span>
+                    </button>
+                    <button id="btn-hud-stream" class="settings-menu-row" title="Stream & Codec Analyzer HUD (D)">
+                      <span>📊 Stream Stats HUD</span>
+                      <span class="settings-row-arrow" id="hud-stream-state">Off</span>
+                    </button>
+                  </div>
 
-              <!-- Subtitles Track Dropdown -->
-              <div class="track-dropdown-wrap hidden" id="sub-dropdown-wrap">
-                <button id="btn-sub-select" class="ctrl-btn track-select-btn" title="Select Subtitles (Burned In-Sync)">💬 Subs</button>
-                <div id="sub-tracks-menu" class="track-menu hidden"></div>
-              </div>
-
-              <!-- Teletext Button (Shown when available) -->
-              <button id="btn-teletext-ctrl" class="ctrl-btn teletext-ctrl-btn hidden" title="Teletext Viewer (T)">📟 TXT</button>
-
-              <!-- HbbTV Button (Shown when available) -->
-              <button id="btn-hbbtv-ctrl" class="ctrl-btn hbbtv-ctrl-btn hidden" title="HbbTV Interactive Portal (H)"><span class="red-dot"></span> HbbTV</button>
-
-              <!-- Aspect Ratio Dropdown -->
-              <div class="track-dropdown-wrap" id="aspect-dropdown-wrap">
-                <button id="btn-aspect-ratio" class="ctrl-btn aspect-btn" title="Select Aspect Ratio">16:9</button>
-                <div id="aspect-ratio-menu" class="track-menu hidden"></div>
+                  <div id="player-settings-sub" class="player-settings-sub hidden">
+                    <button type="button" id="btn-player-settings-back" class="settings-submenu-back">
+                      <span>‹</span> <span id="player-settings-sub-title">Back</span>
+                    </button>
+                    <div id="audio-tracks-menu" class="track-menu-inline hidden"></div>
+                    <div id="sub-tracks-menu" class="track-menu-inline hidden"></div>
+                    <div id="aspect-ratio-menu" class="track-menu-inline hidden"></div>
+                  </div>
+                </div>
               </div>
 
               <button id="btn-fullscreen" class="ctrl-btn" title="Fullscreen">⛶</button>
