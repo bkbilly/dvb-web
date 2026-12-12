@@ -354,6 +354,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     if (document.visibilityState === 'hidden' && (activeChannel || currentStreamingChannelId)) {
+      if (mobileBgTimeoutSec < 0) return;
       if (mobileBgStopTimer) clearTimeout(mobileBgStopTimer);
       mobileBgStopTimer = setTimeout(() => {
         mobileBgStopTimer = null;
@@ -364,7 +365,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (!inPiP && !isRadio && (activeChannel || currentStreamingChannelId)) {
           stopLivePlayback();
         }
-      }, 2000);
+      }, mobileBgTimeoutSec * 1000);
     }
   });
 
@@ -5214,6 +5215,15 @@ async function loadInitialSettings() {
       epgAutoTimeEl.value = cfg.epg_auto_refresh_time || '03:00';
     }
     updateEPGAutoRefreshVisibility();
+
+    if (cfg.mobile_bg_timeout !== undefined) {
+      const parsed = parseInt(cfg.mobile_bg_timeout, 10);
+      if (!isNaN(parsed)) {
+        mobileBgTimeoutSec = parsed;
+      }
+      const mobileBgEl = document.getElementById('cfg-mobile-bg-timeout');
+      if (mobileBgEl) mobileBgEl.value = String(mobileBgTimeoutSec);
+    }
   } catch (e) {}
 }
 
@@ -6289,6 +6299,8 @@ function setupIntegrationCard() {
 }
 
 // Save Global Settings
+let mobileBgTimeoutSec = 30;
+
 function updateEPGAutoRefreshVisibility() {
   const modeEl = document.getElementById('cfg-epg-auto-refresh-mode');
   const dayRow = document.getElementById('cfg-epg-auto-refresh-day-row');
@@ -6321,7 +6333,10 @@ function setupSettingsUI() {
       epg_auto_refresh_mode: document.getElementById('cfg-epg-auto-refresh-mode') ? document.getElementById('cfg-epg-auto-refresh-mode').value : 'disabled',
       epg_auto_refresh_day: document.getElementById('cfg-epg-auto-refresh-day') ? document.getElementById('cfg-epg-auto-refresh-day').value : '0',
       epg_auto_refresh_time: document.getElementById('cfg-epg-auto-refresh-time') ? document.getElementById('cfg-epg-auto-refresh-time').value : '03:00',
+      mobile_bg_timeout: document.getElementById('cfg-mobile-bg-timeout') ? document.getElementById('cfg-mobile-bg-timeout').value : '30',
     };
+    const parsedBg = parseInt(updates.mobile_bg_timeout, 10);
+    if (!isNaN(parsedBg)) mobileBgTimeoutSec = parsedBg;
     await fetch('/api/settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

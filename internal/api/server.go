@@ -12,6 +12,7 @@ import (
 	"hash/crc32"
 	"io"
 	"log"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -98,6 +99,8 @@ func NewServer(database *db.Database, pool *tuner.Pool, detector *transcoder.Det
 }
 
 func (s *Server) RegisterRoutes(mux *http.ServeMux, webDir string) {
+	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
+
 	// API routes
 	mux.HandleFunc("/api/status", s.handleStatus)
 	mux.HandleFunc("/api/channels", s.handleChannels)

@@ -736,6 +736,17 @@
                 <label>EPG Refresh Time:</label>
                 <input type="time" id="cfg-epg-auto-refresh-time" value="03:00" class="form-input">
               </div>
+              <div class="form-row">
+                <label>Mobile Background Stream Timeout:</label>
+                <select id="cfg-mobile-bg-timeout" class="form-select">
+                  <option value="0">Immediate</option>
+                  <option value="10">10 seconds</option>
+                  <option value="30" selected>30 seconds (Recommended)</option>
+                  <option value="60">1 minute</option>
+                  <option value="120">2 minutes</option>
+                  <option value="-1">Never (Keep playing in background)</option>
+                </select>
+              </div>
               <button type="submit" class="btn btn-primary">Save Settings</button>
             </form>
           </div>
