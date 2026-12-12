@@ -313,6 +313,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   setupKeybindings();
   setupRouting();
   setupEPGSearch();
+  setupEPGRefresh();
 
   updateInstantRecordButton();
   updateTimeshiftUI();
@@ -879,6 +880,12 @@ function handleWSMessage(msg) {
           }
         } catch (_) {}
       }, 1000);
+      break;
+
+    case 'epg_refresh_progress':
+      if (msg.status) {
+        updateEPGRefreshUI(msg.status, true);
+      }
       break;
 
     case 'scan_progress': {
@@ -4173,6 +4180,98 @@ function setupEPGScrolling() {
   }
 }
 
+let wasEPGRefreshRunning = false;
+
+function updateEPGRefreshUI(st, fromWS = false) {
+  const banner = document.getElementById('epg-refresh-progress-bar');
+  const statusText = document.getElementById('epg-refresh-status-text');
+  const fill = document.getElementById('epg-refresh-progress-fill');
+  const pctLabel = document.getElementById('epg-refresh-pct-label');
+  const btnRefresh = document.getElementById('btn-epg-refresh');
+  const btnStop = document.getElementById('btn-epg-refresh-stop');
+
+  if (!banner) return;
+
+  if (st.running) {
+    wasEPGRefreshRunning = true;
+    banner.classList.remove('hidden');
+    if (statusText) statusText.textContent = st.status_text || 'Refreshing EPG...';
+    const pct = Math.max(0, Math.min(100, st.progress || 0));
+    if (fill) fill.style.width = `${pct}%`;
+    if (pctLabel) pctLabel.textContent = `${pct}%`;
+    if (btnRefresh) {
+      btnRefresh.disabled = true;
+      btnRefresh.textContent = '⏳ Refreshing...';
+    }
+    if (btnStop) btnStop.disabled = false;
+  } else {
+    banner.classList.add('hidden');
+    if (btnRefresh) {
+      btnRefresh.disabled = false;
+      btnRefresh.textContent = '🔄 Refresh EPG';
+    }
+    if (btnStop) btnStop.disabled = false;
+
+    if (fromWS && wasEPGRefreshRunning) {
+      wasEPGRefreshRunning = false;
+      if (st.error) {
+        showToast(st.status_text || `EPG refresh failed: ${st.error}`, 'error');
+      } else {
+        showToast(st.status_text || 'EPG refresh completed', 'success');
+      }
+      const epgTab = document.getElementById('tab-epg');
+      if (epgTab && epgTab.classList.contains('active')) {
+        loadEPGTimeline(false);
+      } else {
+        lastEPGLoadTime = 0;
+      }
+    }
+  }
+}
+
+async function setupEPGRefresh() {
+  const btnRefresh = document.getElementById('btn-epg-refresh');
+  const btnStop = document.getElementById('btn-epg-refresh-stop');
+
+  if (btnRefresh) {
+    btnRefresh.onclick = async () => {
+      try {
+        btnRefresh.disabled = true;
+        const res = await fetch('/api/epg/refresh', { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) {
+          btnRefresh.disabled = false;
+          showToast(data.error || 'Failed to start EPG refresh', 'error');
+          return;
+        }
+        updateEPGRefreshUI(data, false);
+      } catch (e) {
+        btnRefresh.disabled = false;
+        showToast('Failed to start EPG refresh', 'error');
+      }
+    };
+  }
+
+  if (btnStop) {
+    btnStop.onclick = async () => {
+      try {
+        btnStop.disabled = true;
+        await fetch('/api/epg/refresh/stop', { method: 'POST' });
+      } catch (_) {
+        btnStop.disabled = false;
+      }
+    };
+  }
+
+  try {
+    const res = await fetch('/api/epg/refresh/status');
+    if (res.ok) {
+      const st = await res.json();
+      updateEPGRefreshUI(st, false);
+    }
+  } catch (_) {}
+}
+
 function renderTimeRuler(startTime, hoursCount) {
   const ruler = document.getElementById('epg-time-ruler');
   if (!ruler) return;
@@ -4884,6 +4983,19 @@ async function loadInitialSettings() {
       const el = document.getElementById('cfg-rec-post-padding');
       if (el) el.value = cfg.rec_post_padding;
     }
+    const epgAutoModeEl = document.getElementById('cfg-epg-auto-refresh-mode');
+    if (epgAutoModeEl) {
+      epgAutoModeEl.value = cfg.epg_auto_refresh_mode || 'disabled';
+    }
+    const epgAutoDayEl = document.getElementById('cfg-epg-auto-refresh-day');
+    if (epgAutoDayEl) {
+      epgAutoDayEl.value = cfg.epg_auto_refresh_day || '0';
+    }
+    const epgAutoTimeEl = document.getElementById('cfg-epg-auto-refresh-time');
+    if (epgAutoTimeEl) {
+      epgAutoTimeEl.value = cfg.epg_auto_refresh_time || '03:00';
+    }
+    updateEPGAutoRefreshVisibility();
   } catch (e) {}
 }
 
@@ -5953,10 +6065,25 @@ function setupIntegrationCard() {
 }
 
 // Save Global Settings
+function updateEPGAutoRefreshVisibility() {
+  const modeEl = document.getElementById('cfg-epg-auto-refresh-mode');
+  const dayRow = document.getElementById('cfg-epg-auto-refresh-day-row');
+  const timeRow = document.getElementById('cfg-epg-auto-refresh-time-row');
+  if (!modeEl) return;
+  const mode = modeEl.value;
+  if (timeRow) timeRow.classList.toggle('hidden', mode === 'disabled');
+  if (dayRow) dayRow.classList.toggle('hidden', mode !== 'weekly');
+}
+
 function setupSettingsUI() {
   setupIntegrationCard();
   setupAdminChannelFilterHandlers();
   setupBackupRestore();
+
+  const epgAutoModeEl = document.getElementById('cfg-epg-auto-refresh-mode');
+  if (epgAutoModeEl) {
+    epgAutoModeEl.onchange = updateEPGAutoRefreshVisibility;
+  }
 
   document.getElementById('global-settings-form').onsubmit = async (e) => {
     e.preventDefault();
@@ -5965,8 +6092,11 @@ function setupSettingsUI() {
       video_bitrate: document.getElementById('cfg-video-bitrate').value,
       video_resolution: document.getElementById('cfg-video-resolution') ? document.getElementById('cfg-video-resolution').value : 'original',
       video_preset: document.getElementById('cfg-video-preset') ? document.getElementById('cfg-video-preset').value : 'ultrafast',
-      rec_pre_padding: parseInt(document.getElementById('cfg-rec-pre-padding').value, 10),
-      rec_post_padding: parseInt(document.getElementById('cfg-rec-post-padding').value, 10),
+      rec_pre_padding: String(document.getElementById('cfg-rec-pre-padding').value),
+      rec_post_padding: String(document.getElementById('cfg-rec-post-padding').value),
+      epg_auto_refresh_mode: document.getElementById('cfg-epg-auto-refresh-mode') ? document.getElementById('cfg-epg-auto-refresh-mode').value : 'disabled',
+      epg_auto_refresh_day: document.getElementById('cfg-epg-auto-refresh-day') ? document.getElementById('cfg-epg-auto-refresh-day').value : '0',
+      epg_auto_refresh_time: document.getElementById('cfg-epg-auto-refresh-time') ? document.getElementById('cfg-epg-auto-refresh-time').value : '03:00',
     };
     await fetch('/api/settings', {
       method: 'POST',

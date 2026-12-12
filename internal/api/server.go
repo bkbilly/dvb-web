@@ -3,6 +3,7 @@ package api
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/binary"
 	"encoding/json"
@@ -52,8 +53,11 @@ type Server struct {
 	recorder   *recorder.Recorder
 	hlsMgr     *hls.Manager
 	logosSvc   *logos.Service
-	wsClients  map[*wsClient]bool
-	wsMu       sync.RWMutex
+	wsClients        map[*wsClient]bool
+	wsMu             sync.RWMutex
+	epgRefreshMu     sync.Mutex
+	epgRefreshCancel context.CancelFunc
+	epgRefreshStatus tuner.EPGRefreshStatus
 }
 
 type wsClient struct {
@@ -89,6 +93,7 @@ func NewServer(database *db.Database, pool *tuner.Pool, detector *transcoder.Det
 	}
 	s.startSignalMonitor()
 	s.startHDHRDiscovery()
+	s.startEPGAutoRefreshScheduler()
 	return s
 }
 
@@ -104,6 +109,9 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux, webDir string) {
 	mux.HandleFunc("/api/epg", s.handleEPG)
 	mux.HandleFunc("/api/epg/search", s.handleEPGSearch)
 	mux.HandleFunc("/api/epg/languages", s.handleEPGLanguages)
+	mux.HandleFunc("/api/epg/refresh", s.handleEPGRefresh)
+	mux.HandleFunc("/api/epg/refresh/stop", s.handleEPGRefreshStop)
+	mux.HandleFunc("/api/epg/refresh/status", s.handleEPGRefreshStatus)
 	mux.HandleFunc("/api/settings", s.handleSettings)
 	mux.HandleFunc("/api/tuners/", s.handleTunerAction)
 	mux.HandleFunc("/api/webrtc/offer", s.handleWebRTCOffer)
