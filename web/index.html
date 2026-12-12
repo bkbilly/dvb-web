@@ -3,7 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="DVB-Web">
   <title>DVB-Web — Live TV & EPG</title>
+  <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="style.css?v=16">
   <link rel="icon" type="image/png" sizes="64x64" href="favicon.png">
   <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
@@ -349,6 +355,7 @@
                 </div>
               </div>
 
+              <button id="btn-pip" class="ctrl-btn hidden" title="Picture-in-Picture (P)">⧉</button>
               <button id="btn-fullscreen" class="ctrl-btn" title="Fullscreen">⛶</button>
             </div>
           </div>
@@ -1078,6 +1085,7 @@
           <div class="shortcut-item"><span class="shortcut-keys"><kbd>M</kbd></span><span class="shortcut-desc">Mute / Unmute Audio</span></div>
           <div class="shortcut-item"><span class="shortcut-keys"><kbd>+</kbd> / <kbd>-</kbd></span><span class="shortcut-desc">Volume Up / Down</span></div>
           <div class="shortcut-item"><span class="shortcut-keys"><kbd>F</kbd></span><span class="shortcut-desc">Toggle Fullscreen (or Double-Click Video)</span></div>
+          <div class="shortcut-item"><span class="shortcut-keys"><kbd>P</kbd></span><span class="shortcut-desc">Toggle Picture-in-Picture</span></div>
           <div class="shortcut-item"><span class="shortcut-keys"><kbd>A</kbd></span><span class="shortcut-desc">Select / Cycle Aspect Ratio</span></div>
         </div>
         <div class="shortcuts-section">

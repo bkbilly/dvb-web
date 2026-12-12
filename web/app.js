@@ -291,10 +291,21 @@ function bindPlayerVideoEvents(v) {
   v.addEventListener('seeked', () => {
     if (v === video) updateTimeshiftUI();
   });
+  v.addEventListener('enterpictureinpicture', () => {
+    const btnPip = document.getElementById('btn-pip');
+    if (btnPip) btnPip.classList.add('active');
+  });
+  v.addEventListener('leavepictureinpicture', () => {
+    const btnPip = document.getElementById('btn-pip');
+    if (btnPip) btnPip.classList.remove('active');
+  });
 }
 
 // Initialize on Load
 document.addEventListener('DOMContentLoaded', async () => {
+  if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
   bindPlayerVideoEvents(document.getElementById('tv-video'));
   bindPlayerVideoEvents(document.getElementById('tv-video-next'));
 
@@ -324,6 +335,37 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   window.addEventListener('beforeunload', () => {
     stopStream();
+  });
+  window.addEventListener('pagehide', () => {
+    stopStream();
+  });
+
+  let mobileBgStopTimer = null;
+  document.addEventListener('visibilitychange', () => {
+    const isTouchMobile = window.matchMedia('(hover: none)').matches;
+    if (!isTouchMobile) return;
+
+    if (document.visibilityState === 'visible') {
+      if (mobileBgStopTimer) {
+        clearTimeout(mobileBgStopTimer);
+        mobileBgStopTimer = null;
+      }
+      return;
+    }
+
+    if (document.visibilityState === 'hidden' && (activeChannel || currentStreamingChannelId)) {
+      if (mobileBgStopTimer) clearTimeout(mobileBgStopTimer);
+      mobileBgStopTimer = setTimeout(() => {
+        mobileBgStopTimer = null;
+        if (document.visibilityState !== 'hidden') return;
+        const v = video || document.getElementById('tv-video');
+        const inPiP = !!document.pictureInPictureElement || (v && v.webkitPresentationMode === 'picture-in-picture');
+        const isRadio = !!(activeChannel && activeChannel.is_radio);
+        if (!inPiP && !isRadio && (activeChannel || currentStreamingChannelId)) {
+          stopLivePlayback();
+        }
+      }, 2000);
+    }
   });
 
   // Handle initial route
@@ -1135,6 +1177,7 @@ function handleStreamStopped(reason = 'Stream was forced to stop', canRetry = tr
   // Update tuner status badge
   updateHeaderTunerBadge();
   updateStopButtonState();
+  updateMediaSession(null);
 }
 
 function updateStopButtonState() {
@@ -1169,6 +1212,7 @@ function stopLivePlayback() {
 
   updateHeaderTunerBadge();
   updateStopButtonState();
+  updateMediaSession(null);
 }
 
 function showStreamAlert(message) {
@@ -1549,6 +1593,7 @@ function zapToChannel(channel) {
 
   // Update UI and OSD
   showOSD(channel);
+  updateMediaSession(channel);
   renderChannelList();
 
   // Send Zap command over WebSocket
@@ -2251,6 +2296,63 @@ function isOSDOverVideo() {
   return overlapsY && overlapsX;
 }
 
+function isPiPSupported() {
+  const v = video || document.getElementById('tv-video');
+  if (!v) return false;
+  return !!(document.pictureInPictureEnabled && typeof v.requestPictureInPicture === 'function') ||
+    typeof v.webkitSetPresentationMode === 'function';
+}
+
+async function togglePictureInPicture() {
+  const v = video || document.getElementById('tv-video');
+  if (!v) return;
+  try {
+    if (document.pictureInPictureElement) {
+      await document.exitPictureInPicture();
+      return;
+    }
+    if (document.pictureInPictureEnabled && typeof v.requestPictureInPicture === 'function') {
+      await v.requestPictureInPicture();
+      return;
+    }
+    if (typeof v.webkitSetPresentationMode === 'function') {
+      const mode = v.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture';
+      v.webkitSetPresentationMode(mode);
+    }
+  } catch (err) {
+    console.warn('[PiP] Failed to toggle Picture-in-Picture:', err);
+    showToast('Picture-in-Picture unavailable right now (start playback first)', 'info');
+  }
+}
+
+function updateMediaSession(channel) {
+  if (!('mediaSession' in navigator)) return;
+  if (!channel) {
+    navigator.mediaSession.metadata = null;
+    return;
+  }
+  const showTitle = channel.now_playing ? (getLocalized(channel.now_playing.titles, currentLanguage) || channel.name) : channel.name;
+  const artwork = channel.logo_url ? [{ src: channel.logo_url, sizes: '256x256', type: 'image/png' }] : [];
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: showTitle,
+      artist: `${channel.number ? channel.number + '. ' : ''}${channel.name}`,
+      album: 'DVB-Web Live TV',
+      artwork
+    });
+    navigator.mediaSession.setActionHandler('play', () => {
+      const v = video || document.getElementById('tv-video');
+      if (v && v.paused) v.play().catch(() => {});
+    });
+    navigator.mediaSession.setActionHandler('pause', () => {
+      const v = video || document.getElementById('tv-video');
+      if (v && !v.paused) v.pause();
+    });
+    navigator.mediaSession.setActionHandler('previoustrack', () => zapDelta(-1));
+    navigator.mediaSession.setActionHandler('nexttrack', () => zapDelta(1));
+  } catch (_) {}
+}
+
 function toggleFullscreen() {
   const wrapper = document.getElementById('video-wrapper');
   const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
@@ -2390,6 +2492,13 @@ function setupPlayerControls() {
 
   // Fullscreen button & double-click video to fullscreen
   document.getElementById('btn-fullscreen').onclick = toggleFullscreen;
+  const btnPip = document.getElementById('btn-pip');
+  if (btnPip) {
+    if (isPiPSupported()) {
+      btnPip.classList.remove('hidden');
+      btnPip.onclick = togglePictureInPicture;
+    }
+  }
   const btnFsChannels = document.getElementById('btn-fs-channels');
   if (btnFsChannels) {
     btnFsChannels.onclick = (e) => {
@@ -3866,6 +3975,9 @@ function setupKeybindings() {
       }
     } else if (e.code === 'KeyF' && noMod && !e.shiftKey) {
       document.getElementById('btn-fullscreen').click();
+    } else if (e.code === 'KeyP' && noMod && !e.shiftKey) {
+      e.preventDefault();
+      togglePictureInPicture();
     } else if (e.code === 'KeyI' && noMod && !e.shiftKey) {
       const modal = document.getElementById('epg-modal');
       if (modal && !modal.classList.contains('hidden')) {

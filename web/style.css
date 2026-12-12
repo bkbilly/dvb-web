@@ -28,6 +28,7 @@ body {
   background-color: var(--bg-primary);
   color: var(--text-main);
   height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -177,6 +178,7 @@ body {
 /* App Main Content */
 .app-content {
   flex: 1;
+  min-height: 0;
   position: relative;
   overflow: hidden;
   display: flex;
@@ -185,6 +187,7 @@ body {
 .tab-pane {
   display: none;
   height: 100%;
+  min-height: 0;
   width: 100%;
 }
 
@@ -2103,6 +2106,8 @@ body {
 
 .settings-container {
   flex: 1;
+  height: 100%;
+  min-height: 0;
   padding: 1.5rem 2rem;
   overflow-y: auto;
   overflow-x: hidden;
@@ -3954,6 +3959,29 @@ a.btn {
     --epg-row-height: 56px;
   }
 
+  /* Enable natural document scrolling on mobile so Chrome/Safari auto-hide the URL bar */
+  body {
+    height: auto;
+    min-height: 100vh;
+    min-height: 100dvh;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+
+  .app-content {
+    flex: none;
+    overflow: visible;
+    display: block;
+  }
+
+  .tab-pane {
+    height: auto;
+  }
+
+  .tab-pane.active {
+    display: block;
+  }
+
   /* Header */
   .app-header {
     height: auto;
@@ -3989,8 +4017,8 @@ a.btn {
   /* Live TV Tab: Channel list moves below video */
   .tv-layout {
     flex-direction: column;
-    height: 100%;
-    overflow-y: auto;
+    height: auto;
+    overflow: visible;
   }
 
   .video-container {
@@ -4162,9 +4190,17 @@ a.btn {
     flex-direction: column;
     align-items: stretch;
     width: 100%;
+    height: auto;
+    overflow: visible;
     box-sizing: border-box;
-    padding: 0.75rem 0.5rem;
+    padding: 0.75rem 0.5rem calc(1.5rem + env(safe-area-inset-bottom, 0px));
     gap: 1rem;
+  }
+
+  .recordings-container {
+    height: auto;
+    overflow: visible;
+    padding-bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px));
   }
 
   .settings-card {
