@@ -255,13 +255,16 @@ type Tuner struct {
 }
 
 type Pool struct {
-	mu         sync.RWMutex
-	tuners     []*Tuner
-	db         *db.Database
-	transcoder *transcoder.Detector
-	epgParser  *epg.Parser
-	basePort   int
-	isMockMode bool
+	mu               sync.RWMutex
+	tuners           []*Tuner
+	db               *db.Database
+	transcoder       *transcoder.Detector
+	epgParser        *epg.Parser
+	basePort         int
+	isMockMode       bool
+	epgRefreshMu     sync.Mutex
+	epgRefreshCancel context.CancelFunc
+	epgRefreshDone   chan struct{}
 }
 
 func NewPool(database *db.Database, detector *transcoder.Detector, epgP *epg.Parser, forceMock bool) *Pool {
@@ -1103,8 +1106,9 @@ func (p *Pool) AllocateChannelTrack(channel *db.Channel, audioTrack, subTrack, s
 		t.mu.Unlock()
 	}
 
-	// 3. Look for an idle tuner to tune this new frequency
-	for _, t := range p.tuners {
+	// 3. Look for an idle tuner to tune this new frequency (preempting EPG refresh if needed)
+	for attempt := 0; attempt < 2; attempt++ {
+		for _, t := range p.tuners {
 		t.mu.Lock()
 		if !t.Enabled {
 			t.mu.Unlock()
@@ -1219,6 +1223,11 @@ func (p *Pool) AllocateChannelTrack(channel *db.Channel, audioTrack, subTrack, s
 			return t, subTrack, nil
 		}
 		t.mu.Unlock()
+		}
+		if attempt == 0 && p.preemptEPGRefreshIfActive() {
+			continue
+		}
+		break
 	}
 
 	// 4. All tuners busy on different frequencies -> Tuner Conflict
@@ -1300,8 +1309,9 @@ func (p *Pool) AllocateRecording(channel *db.Channel, recInfo *ActiveRecordingIn
 		t.mu.Unlock()
 	}
 
-	// 2. Look for an idle tuner
-	for _, t := range p.tuners {
+	// 2. Look for an idle tuner (preempting EPG refresh if needed)
+	for attempt := 0; attempt < 2; attempt++ {
+		for _, t := range p.tuners {
 		t.mu.Lock()
 		if !t.Enabled {
 			t.mu.Unlock()
@@ -1386,6 +1396,11 @@ func (p *Pool) AllocateRecording(channel *db.Channel, recInfo *ActiveRecordingIn
 			return t, nil
 		}
 		t.mu.Unlock()
+		}
+		if attempt == 0 && p.preemptEPGRefreshIfActive() {
+			continue
+		}
+		break
 	}
 
 	return nil, ErrAllTunersBusy

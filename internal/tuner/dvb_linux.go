@@ -345,6 +345,24 @@ func tuneAndCheck(feFD int, freq uint32, bw uint32) (bool, string) {
 	return false, ""
 }
 
+// TuneFrontendWithFallback tries the preferred delivery system first and falls back
+// to the alternative DVB-T/T2 system if lock is not acquired.
+func TuneFrontendWithFallback(feFD int, freqHz uint32, bwHz uint32, preferredSys string) (bool, string) {
+	firstSys, firstName := uint32(sysDVBT), "DVBT"
+	secondSys, secondName := uint32(sysDVBT2), "DVBT2"
+	if preferredSys == "DVBT2" {
+		firstSys, firstName = sysDVBT2, "DVBT2"
+		secondSys, secondName = sysDVBT, "DVBT"
+	}
+	if tryTune(feFD, freqHz, bwHz, firstSys) {
+		return true, firstName
+	}
+	if tryTune(feFD, freqHz, bwHz, secondSys) {
+		return true, secondName
+	}
+	return false, ""
+}
+
 func tryTune(feFD int, freq uint32, bw uint32, sys uint32) bool {
 	props := []dtvProperty{
 		{cmd: dtvClear},

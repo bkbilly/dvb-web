@@ -12,7 +12,11 @@ import (
 	"dvb-web/internal/epg"
 )
 
-const epgMuxDwellDuration = 12 * time.Second
+const (
+	epgMuxMinDwell   = 4 * time.Second
+	epgMuxMaxDwell   = 18 * time.Second
+	epgMuxIdleSettle = 2 * time.Second
+)
 
 // EPGRefreshStatus describes the live progress of an EPG refresh job.
 type EPGRefreshStatus struct {
@@ -27,11 +31,13 @@ type EPGRefreshStatus struct {
 }
 
 type epgMultiplex struct {
-	freq        int64
-	bw          int
-	deliverySys string
-	channels    []db.Channel
-	names       []string
+	freq         int64
+	bw           int
+	deliverySys  string
+	channels     []db.Channel
+	names        []string
+	missingCount int
+	totalEvents  int
 }
 
 // AllTunersIdle returns true if at least one enabled tuner exists and no tuner
@@ -53,6 +59,24 @@ func (p *Pool) AllTunersIdle() bool {
 		}
 	}
 	return hasEnabled
+}
+
+func (p *Pool) preemptEPGRefreshIfActive() bool {
+	p.epgRefreshMu.Lock()
+	cancel := p.epgRefreshCancel
+	done := p.epgRefreshDone
+	p.epgRefreshMu.Unlock()
+
+	if cancel == nil {
+		return false
+	}
+
+	log.Printf("[TunerPool] Preempting active EPG refresh for live stream or recording")
+	cancel()
+	if done != nil {
+		<-done
+	}
+	return true
 }
 
 // RefreshEPG tunes an idle tuner across every unique multiplex frequency of enabled
@@ -108,9 +132,15 @@ func (p *Pool) RefreshEPG(ctx context.Context, onProgress func(EPGRefreshStatus)
 	for _, m := range muxMap {
 		multiplexes = append(multiplexes, m)
 	}
-	sort.Slice(multiplexes, func(i, j int) bool {
-		return multiplexes[i].freq < multiplexes[j].freq
-	})
+
+	// Prioritize multiplexes that have channels missing upcoming EPG data
+	now := time.Now()
+	upcomingEvents, _ := p.db.GetAllEPG(now, now.Add(7*24*time.Hour))
+	eventCounts := make(map[int64]int)
+	for _, ev := range upcomingEvents {
+		eventCounts[ev.ChannelID]++
+	}
+	sortMultiplexesByMissingEPG(multiplexes, eventCounts)
 
 	// Acquire an idle enabled tuner
 	p.mu.Lock()
@@ -140,7 +170,15 @@ func (p *Pool) RefreshEPG(ctx context.Context, onProgress func(EPGRefreshStatus)
 		return ErrAllTunersBusy
 	}
 
+	innerCtx, innerCancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	p.epgRefreshMu.Lock()
+	p.epgRefreshCancel = innerCancel
+	p.epgRefreshDone = done
+	p.epgRefreshMu.Unlock()
+
 	defer func() {
+		innerCancel()
 		target.mu.Lock()
 		if target.demuxFD > 0 {
 			StopDemuxWildcard(target.demuxFD)
@@ -154,11 +192,19 @@ func (p *Pool) RefreshEPG(ctx context.Context, onProgress func(EPGRefreshStatus)
 		target.currentChannel = ""
 		target.currentFrequency = 0
 		target.mu.Unlock()
+
+		p.epgRefreshMu.Lock()
+		p.epgRefreshCancel = nil
+		p.epgRefreshDone = nil
+		p.epgRefreshMu.Unlock()
+		close(done)
 	}()
 
 	total := len(multiplexes)
+	var retryMuxes []*epgMultiplex
+
 	for idx, mux := range multiplexes {
-		if err := ctx.Err(); err != nil {
+		if err := innerCtx.Err(); err != nil {
 			return err
 		}
 
@@ -175,53 +221,19 @@ func (p *Pool) RefreshEPG(ctx context.Context, onProgress func(EPGRefreshStatus)
 			})
 		}
 
-		target.mu.Lock()
-		target.currentFrequency = mux.freq
-		target.mu.Unlock()
-
-		if p.epgParser != nil {
-			p.epgParser.Stop()
+		eventsParsed, err := p.refreshSingleMultiplex(innerCtx, target, mux, channelMap)
+		if err != nil {
+			return err
 		}
-
-		// Prioritize channels belonging to the currently tuned multiplex in case of ServiceID collisions
-		muxChannelMap := make(map[int]int64, len(channelMap))
-		for k, v := range channelMap {
-			muxChannelMap[k] = v
-		}
-		for _, c := range mux.channels {
-			muxChannelMap[c.ServiceID] = c.ID
-			if c.ServiceID >= 3100 && c.ServiceID <= 3700 {
-				muxChannelMap[c.ServiceID-2000] = c.ID
-			} else if c.ServiceID >= 1100 && c.ServiceID <= 1700 {
-				muxChannelMap[c.ServiceID+2000] = c.ID
-			}
-		}
-
-		if target.IsMock {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(400 * time.Millisecond):
-			}
-			epg.SeedMockEPG(p.db, mux.channels)
-		} else if target.IsBDA {
-			if err := p.collectEPGBDA(ctx, target, mux, muxChannelMap); err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				log.Printf("[EPGRefresh] BDA warning on %.2f MHz: %v", float64(mux.freq)/1e6, err)
-			}
-		} else {
-			if err := p.collectEPGLinux(ctx, target, mux, muxChannelMap); err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				log.Printf("[EPGRefresh] DVB warning on %.2f MHz: %v", float64(mux.freq)/1e6, err)
-			}
+		if eventsParsed == 0 {
+			retryMuxes = append(retryMuxes, mux)
 		}
 
 		if onProgress != nil {
 			donePct := int(float64(idx+1) / float64(total) * 100)
+			if len(retryMuxes) > 0 && donePct >= 95 {
+				donePct = 95
+			}
 			onProgress(EPGRefreshStatus{
 				Running:      true,
 				Progress:     donePct,
@@ -234,7 +246,89 @@ func (p *Pool) RefreshEPG(ctx context.Context, onProgress func(EPGRefreshStatus)
 		}
 	}
 
+	// Single retry pass for multiplexes that yielded 0 events on the first pass
+	for rIdx, mux := range retryMuxes {
+		if err := innerCtx.Err(); err != nil {
+			return err
+		}
+		if onProgress != nil {
+			onProgress(EPGRefreshStatus{
+				Running:      true,
+				Progress:     95 + int(float64(rIdx)/float64(len(retryMuxes))*4),
+				CurrentFreq:  mux.freq,
+				CurrentIndex: rIdx + 1,
+				TotalFreqs:   len(retryMuxes),
+				Channels:     mux.names,
+				StatusText:   fmt.Sprintf("Retrying %.1f MHz (%d/%d)...", float64(mux.freq)/1e6, rIdx+1, len(retryMuxes)),
+			})
+		}
+
+		eventsParsed, err := p.refreshSingleMultiplex(innerCtx, target, mux, channelMap)
+		if err != nil {
+			return err
+		}
+		if eventsParsed == 0 {
+			log.Printf("[EPGRefresh] %.2f MHz still yielded 0 events after retry (channels: %v)", float64(mux.freq)/1e6, mux.names)
+		}
+	}
+
 	return nil
+}
+
+func (p *Pool) refreshSingleMultiplex(ctx context.Context, target *Tuner, mux *epgMultiplex, baseChannelMap map[int]int64) (int, error) {
+	target.mu.Lock()
+	target.currentFrequency = mux.freq
+	target.mu.Unlock()
+
+	if p.epgParser != nil {
+		p.epgParser.ResetSectionTracker()
+	}
+
+	// Prioritize channels belonging to the currently tuned multiplex in case of ServiceID collisions
+	muxChannelMap := make(map[int]int64, len(baseChannelMap))
+	for k, v := range baseChannelMap {
+		muxChannelMap[k] = v
+	}
+	for _, c := range mux.channels {
+		muxChannelMap[c.ServiceID] = c.ID
+		if c.ServiceID >= 3100 && c.ServiceID <= 3700 {
+			muxChannelMap[c.ServiceID-2000] = c.ID
+		} else if c.ServiceID >= 1100 && c.ServiceID <= 1700 {
+			muxChannelMap[c.ServiceID+2000] = c.ID
+		}
+	}
+
+	if target.IsMock {
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-time.After(400 * time.Millisecond):
+		}
+		epg.SeedMockEPG(p.db, mux.channels)
+		return len(mux.channels), nil
+	}
+
+	if target.IsBDA {
+		if err := p.collectEPGBDA(ctx, target, mux, muxChannelMap); err != nil {
+			if ctx.Err() != nil {
+				return 0, ctx.Err()
+			}
+			log.Printf("[EPGRefresh] BDA warning on %.2f MHz: %v", float64(mux.freq)/1e6, err)
+		}
+	} else {
+		if err := p.collectEPGLinux(ctx, target, mux, muxChannelMap); err != nil {
+			if ctx.Err() != nil {
+				return 0, ctx.Err()
+			}
+			log.Printf("[EPGRefresh] DVB warning on %.2f MHz: %v", float64(mux.freq)/1e6, err)
+		}
+	}
+
+	if p.epgParser != nil {
+		_, eventsParsed, _ := p.epgParser.SectionStats()
+		return eventsParsed, nil
+	}
+	return 0, nil
 }
 
 func (p *Pool) collectEPGLinux(ctx context.Context, t *Tuner, mux *epgMultiplex, channelMap map[int]int64) error {
@@ -258,8 +352,12 @@ func (p *Pool) collectEPGLinux(ctx context.Context, t *Tuner, mux *epgMultiplex,
 	feFD := t.frontendFD
 	t.mu.Unlock()
 
-	if err := TuneFrontendFD(feFD, uint32(mux.freq), uint32(mux.bw), mux.deliverySys); err != nil {
-		return fmt.Errorf("tune %.2f MHz: %w", float64(mux.freq)/1e6, err)
+	locked, activeSys := TuneFrontendWithFallback(feFD, uint32(mux.freq), uint32(mux.bw), mux.deliverySys)
+	if !locked {
+		return fmt.Errorf("no signal lock on %.2f MHz (tried DVBT & DVBT2)", float64(mux.freq)/1e6)
+	}
+	if activeSys != mux.deliverySys {
+		log.Printf("[EPGRefresh] %.2f MHz locked using fallback delivery system %s (stored: %s)", float64(mux.freq)/1e6, activeSys, mux.deliverySys)
 	}
 
 	dmxFD, err := StartDemuxWildcard(t.DemuxPath)
@@ -304,7 +402,10 @@ func (p *Pool) collectEPGLinux(ctx context.Context, t *Tuner, mux *epgMultiplex,
 
 	buf := make([]byte, 188*256)
 	var leftover []byte
-	deadline := time.Now().Add(epgMuxDwellDuration)
+	startTime := time.Now()
+	deadline := startTime.Add(epgMuxMaxDwell)
+	lastCheck := startTime
+
 	for time.Now().Before(deadline) {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -320,12 +421,24 @@ func (p *Pool) collectEPGLinux(ctx context.Context, t *Tuner, mux *epgMultiplex,
 				p.epgParser.FeedTSChunk(cleanData, channelMap)
 			}
 		}
+
+		if p.epgParser != nil && time.Since(lastCheck) >= 250*time.Millisecond {
+			lastCheck = time.Now()
+			if time.Since(startTime) >= epgMuxMinDwell {
+				uniqueSections, eventsParsed, lastNewAt := p.epgParser.SectionStats()
+				if uniqueSections > 0 && !lastNewAt.IsZero() && time.Since(lastNewAt) >= epgMuxIdleSettle {
+					log.Printf("[EPGRefresh] %.2f MHz carousel settled (%d sections, %d events in %v)",
+						float64(mux.freq)/1e6, uniqueSections, eventsParsed, time.Since(startTime).Round(100*time.Millisecond))
+					break
+				}
+			}
+		}
 	}
 	return nil
 }
 
 func (p *Pool) collectEPGBDA(ctx context.Context, t *Tuner, mux *epgMultiplex, channelMap map[int]int64) error {
-	muxCtx, cancel := context.WithTimeout(ctx, epgMuxDwellDuration)
+	muxCtx, cancel := context.WithTimeout(ctx, epgMuxMaxDwell)
 	defer cancel()
 
 	tsQueue := make(chan []byte, 512)
@@ -356,4 +469,28 @@ func (p *Pool) collectEPGBDA(ctx context.Context, t *Tuner, mux *epgMultiplex, c
 	<-muxCtx.Done()
 	<-done
 	return ctx.Err()
+}
+
+func sortMultiplexesByMissingEPG(multiplexes []*epgMultiplex, eventCounts map[int64]int) {
+	for _, m := range multiplexes {
+		m.missingCount = 0
+		m.totalEvents = 0
+		for _, ch := range m.channels {
+			cnt := eventCounts[ch.ID]
+			if cnt == 0 {
+				m.missingCount++
+			}
+			m.totalEvents += cnt
+		}
+	}
+
+	sort.Slice(multiplexes, func(i, j int) bool {
+		if multiplexes[i].missingCount != multiplexes[j].missingCount {
+			return multiplexes[i].missingCount > multiplexes[j].missingCount
+		}
+		if multiplexes[i].totalEvents != multiplexes[j].totalEvents {
+			return multiplexes[i].totalEvents < multiplexes[j].totalEvents
+		}
+		return multiplexes[i].freq < multiplexes[j].freq
+	})
 }

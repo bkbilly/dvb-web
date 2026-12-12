@@ -710,6 +710,16 @@ func (d *Database) GetAllEPG(from, to time.Time) ([]EPGEvent, error) {
 	return d.scanEPGEvents(rows)
 }
 
+// PruneExpiredEPG deletes EPG events whose end_time is older than the cutoff.
+func (d *Database) PruneExpiredEPG(before time.Time) (int64, error) {
+	cutoff := before.UTC().Format("2006-01-02 15:04:05")
+	res, err := d.db.Exec(`DELETE FROM epg_events WHERE end_time < ?`, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // NormalizeSearchText strips accents, tones, diacritics, punctuation, and normalizes casing for unicode search.
 func NormalizeSearchText(s string) string {
 	t := norm.NFD.String(s)

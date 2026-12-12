@@ -81,6 +81,9 @@ func (s *Server) StartEPGRefresh(requireAllIdle bool) error {
 		final := s.epgRefreshStatus
 		final.Running = false
 		if err == nil {
+			if deleted, pruneErr := s.db.PruneExpiredEPG(time.Now().Add(-48 * time.Hour)); pruneErr == nil && deleted > 0 {
+				log.Printf("[EPGRefresh] Pruned %d expired EPG events older than 48h", deleted)
+			}
 			final.Progress = 100
 			final.Error = ""
 			final.StatusText = "EPG refresh completed"

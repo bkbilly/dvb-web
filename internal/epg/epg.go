@@ -14,10 +14,13 @@ import (
 
 // Parser handles extracting EPG data from MPEG-TS streams
 type Parser struct {
-	db             *db.Database
-	mu             sync.Mutex
-	pendingSection []byte
-	onUpdate       func(events []db.EPGEvent)
+	db               *db.Database
+	mu               sync.Mutex
+	pendingSection   []byte
+	onUpdate         func(events []db.EPGEvent)
+	seenSections     map[uint64]bool
+	lastNewSectionAt time.Time
+	trackedEvents    int
 }
 
 func NewParser(database *db.Database, onUpdate func(events []db.EPGEvent)) *Parser {
@@ -83,6 +86,23 @@ func (p *Parser) Stop() {
 	p.pendingSection = nil
 }
 
+// ResetSectionTracker clears per-multiplex EIT section tracking for adaptive dwell timing.
+func (p *Parser) ResetSectionTracker() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pendingSection = nil
+	p.seenSections = make(map[uint64]bool)
+	p.lastNewSectionAt = time.Time{}
+	p.trackedEvents = 0
+}
+
+// SectionStats returns the number of unique EIT sections seen, parsed events, and the timestamp of the last new section.
+func (p *Parser) SectionStats() (uniqueSections int, eventsParsed int, lastNewAt time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.seenSections), p.trackedEvents, p.lastNewSectionAt
+}
+
 // processEITSection parses a complete PSI EIT section
 func (p *Parser) processEITSection(sec []byte, channelMap map[int]int64) {
 	if len(sec) < 14 {
@@ -105,6 +125,14 @@ func (p *Parser) processEITSection(sec []byte, channelMap map[int]int64) {
 	channelDBID, exists := channelMap[serviceID]
 	if !exists {
 		return
+	}
+
+	if p.seenSections != nil {
+		secKey := (uint64(serviceID) << 24) | (uint64(tableID) << 16) | (uint64(sec[6]) << 8) | uint64((sec[5]>>1)&0x1F)
+		if !p.seenSections[secKey] {
+			p.seenSections[secKey] = true
+			p.lastNewSectionAt = time.Now()
+		}
 	}
 
 	// Payload starts at byte 14, ends before 4-byte CRC32
@@ -295,6 +323,7 @@ func (p *Parser) processEITSection(sec []byte, channelMap map[int]int64) {
 	}
 
 	if len(events) > 0 {
+		p.trackedEvents += len(events)
 		if p.db != nil {
 			_ = p.db.SaveEPGEvents(events)
 		}
