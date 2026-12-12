@@ -12,7 +12,7 @@ import (
 	"dvb-web/internal/epg"
 )
 
-const epgMuxDwellDuration = 6 * time.Second
+const epgMuxDwellDuration = 12 * time.Second
 
 // EPGRefreshStatus describes the live progress of an EPG refresh job.
 type EPGRefreshStatus struct {
@@ -179,6 +179,24 @@ func (p *Pool) RefreshEPG(ctx context.Context, onProgress func(EPGRefreshStatus)
 		target.currentFrequency = mux.freq
 		target.mu.Unlock()
 
+		if p.epgParser != nil {
+			p.epgParser.Stop()
+		}
+
+		// Prioritize channels belonging to the currently tuned multiplex in case of ServiceID collisions
+		muxChannelMap := make(map[int]int64, len(channelMap))
+		for k, v := range channelMap {
+			muxChannelMap[k] = v
+		}
+		for _, c := range mux.channels {
+			muxChannelMap[c.ServiceID] = c.ID
+			if c.ServiceID >= 3100 && c.ServiceID <= 3700 {
+				muxChannelMap[c.ServiceID-2000] = c.ID
+			} else if c.ServiceID >= 1100 && c.ServiceID <= 1700 {
+				muxChannelMap[c.ServiceID+2000] = c.ID
+			}
+		}
+
 		if target.IsMock {
 			select {
 			case <-ctx.Done():
@@ -187,14 +205,14 @@ func (p *Pool) RefreshEPG(ctx context.Context, onProgress func(EPGRefreshStatus)
 			}
 			epg.SeedMockEPG(p.db, mux.channels)
 		} else if target.IsBDA {
-			if err := p.collectEPGBDA(ctx, target, mux, channelMap); err != nil {
+			if err := p.collectEPGBDA(ctx, target, mux, muxChannelMap); err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
 				log.Printf("[EPGRefresh] BDA warning on %.2f MHz: %v", float64(mux.freq)/1e6, err)
 			}
 		} else {
-			if err := p.collectEPGLinux(ctx, target, mux, channelMap); err != nil {
+			if err := p.collectEPGLinux(ctx, target, mux, muxChannelMap); err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
@@ -285,6 +303,7 @@ func (p *Pool) collectEPGLinux(ctx context.Context, t *Tuner, mux *epgMultiplex,
 	}
 
 	buf := make([]byte, 188*256)
+	var leftover []byte
 	deadline := time.Now().Add(epgMuxDwellDuration)
 	for time.Now().Before(deadline) {
 		if ctx.Err() != nil {
@@ -295,7 +314,11 @@ func (p *Pool) collectEPGLinux(ctx context.Context, t *Tuner, mux *epgMultiplex,
 			return err
 		}
 		if n > 0 && p.epgParser != nil {
-			p.epgParser.FeedTSChunk(buf[:n], channelMap)
+			cleanData, newLeftover := SanitizeAndSyncTS(buf[:n], leftover)
+			leftover = newLeftover
+			if len(cleanData) > 0 {
+				p.epgParser.FeedTSChunk(cleanData, channelMap)
+			}
 		}
 	}
 	return nil
