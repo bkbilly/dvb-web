@@ -346,6 +346,21 @@ document.addEventListener('DOMContentLoaded', async () => {
 // ==========================================================
 function setupRouting() {
   window.addEventListener('hashchange', handleRoute);
+
+  if (tunerBadge) {
+    tunerBadge.addEventListener('click', () => {
+      if (activeChannel || currentStreamingChannelId) {
+        stopLivePlayback();
+      }
+    });
+  }
+
+  const btnStopStream = document.getElementById('btn-stop-stream');
+  if (btnStopStream) {
+    btnStopStream.addEventListener('click', () => {
+      stopLivePlayback();
+    });
+  }
 }
 
 function handleRoute() {
@@ -1119,6 +1134,41 @@ function handleStreamStopped(reason = 'Stream was forced to stop', canRetry = tr
 
   // Update tuner status badge
   updateHeaderTunerBadge();
+  updateStopButtonState();
+}
+
+function updateStopButtonState() {
+  const isPlaying = !!(activeChannel || currentStreamingChannelId);
+  const btnStopStream = document.getElementById('btn-stop-stream');
+  if (btnStopStream) {
+    btnStopStream.classList.toggle('hidden', !isPlaying);
+  }
+}
+
+function stopLivePlayback() {
+  stopStream();
+  activeChannel = null;
+  updateRadioOverlay(null);
+  updateEPGPlayingHighlight();
+  renderChannelList();
+  updateInstantRecordButton();
+  updateTimeshiftUI();
+
+  availableChannelTracks = { audio_tracks: [], subtitle_tracks: [] };
+  renderTrackMenus();
+
+  const streamLoader = document.getElementById('stream-loader');
+  if (streamLoader) streamLoader.classList.add('hidden');
+  const osd = document.getElementById('video-osd');
+  if (osd) osd.classList.add('hidden');
+  const sigBadge = document.getElementById('signal-quality-badge');
+  if (sigBadge) sigBadge.classList.add('hidden');
+
+  resetStandbyCard();
+  if (standbyOverlay) standbyOverlay.classList.remove('hidden');
+
+  updateHeaderTunerBadge();
+  updateStopButtonState();
 }
 
 function showStreamAlert(message) {
@@ -1223,6 +1273,7 @@ function startStream(channel) {
   updateRadioOverlay(channel);
 
   updateInteractiveFeaturesUI(channel);
+  updateStopButtonState();
 
   standbyOverlay.classList.add('hidden');
   const streamLoader = document.getElementById('stream-loader');
@@ -1674,6 +1725,7 @@ function updateOSD(channel) {
 
   updateRadioOverlay(channel);
   updateInteractiveFeaturesUI(channel);
+  updateStopButtonState();
 
   const nowMs = Date.now();
   let nowShow = channel.now_playing;
@@ -5101,22 +5153,28 @@ function updateHeaderTunerBadge() {
   const activeTuner = currentTuners && currentTuners.find(t => t.status === 'active');
 
   if (player && activeChannel) {
+    tunerBadge.style.cursor = 'pointer';
+    tunerBadge.title = 'Click to stop Live TV playback';
     if (hasRecording) {
-      tunerBadge.className = 'tuner-badge badge-recording';
+      tunerBadge.className = 'tuner-badge badge-recording tuner-badge-clickable';
       tunerBadge.textContent = 'Active + ⏺ Recording';
     } else {
-      tunerBadge.className = 'tuner-badge badge-active';
+      tunerBadge.className = 'tuner-badge badge-active tuner-badge-clickable';
       tunerBadge.textContent = `Live: ${activeChannel.name}`;
     }
-  } else if (hasRecording) {
-    tunerBadge.className = 'tuner-badge badge-recording';
-    tunerBadge.textContent = '⏺ Recording Active';
-  } else if (activeTuner) {
-    tunerBadge.className = 'tuner-badge badge-active';
-    tunerBadge.textContent = `Tuner ${activeTuner.id}: Active`;
   } else {
-    tunerBadge.className = 'tuner-badge badge-idle';
-    tunerBadge.textContent = 'Idle (0% CPU)';
+    tunerBadge.style.cursor = '';
+    tunerBadge.title = '';
+    if (hasRecording) {
+      tunerBadge.className = 'tuner-badge badge-recording';
+      tunerBadge.textContent = '⏺ Recording Active';
+    } else if (activeTuner) {
+      tunerBadge.className = 'tuner-badge badge-active';
+      tunerBadge.textContent = `Tuner ${activeTuner.id}: Active`;
+    } else {
+      tunerBadge.className = 'tuner-badge badge-idle';
+      tunerBadge.textContent = 'Idle (0% CPU)';
+    }
   }
 }
 

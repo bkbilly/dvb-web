@@ -94,6 +94,12 @@ body {
   border-radius: 9999px;
   font-weight: 600;
   letter-spacing: 0.025em;
+  transition: filter 0.15s ease, transform 0.1s ease;
+}
+
+.tuner-badge-clickable:hover {
+  filter: brightness(1.18);
+  transform: scale(1.03);
 }
 
 .badge-idle {
