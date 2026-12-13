@@ -1469,7 +1469,9 @@ body {
 }
 
 .channel-card .ch-badge,
-.channel-card .ch-number-badge {
+.channel-card .ch-number-badge,
+.epg-channel-cell .ch-badge,
+.epg-channel-cell .ch-number-badge {
   font-size: 0.72rem;
   font-weight: 700;
   padding: 0.12rem 0.35rem;
@@ -1487,13 +1489,17 @@ body {
 }
 
 .channel-card:hover .ch-badge,
-.channel-card:hover .ch-number-badge {
+.channel-card:hover .ch-number-badge,
+.epg-channel-cell:hover .ch-badge,
+.epg-channel-cell:hover .ch-number-badge {
   background: rgba(255, 255, 255, 0.16);
   color: #fff;
 }
 
 .channel-card.active .ch-badge,
-.channel-card.active .ch-number-badge {
+.channel-card.active .ch-number-badge,
+.epg-channel-cell.is-playing .ch-badge,
+.epg-channel-cell.is-playing .ch-number-badge {
   background: rgba(59, 130, 246, 0.25);
   color: #93c5fd;
   border-color: rgba(59, 130, 246, 0.45);
@@ -2087,9 +2093,29 @@ body {
 .epg-ch-cell-info {
   position: relative;
   z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.2rem;
   overflow: hidden;
   min-width: 0;
   width: 100%;
+}
+
+.epg-ch-top-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  width: 100%;
+}
+
+.epg-ch-top-row .badge-radio {
+  margin-left: 0;
+}
+
+.epg-ch-top-row .epg-playing-badge {
+  margin-left: 0;
 }
 
 .epg-ch-cell-name {
@@ -4409,7 +4435,26 @@ a.btn {
     width: 100%;
     overflow: hidden;
     display: flex;
+    flex-direction: column;
+    align-items: center;
     justify-content: center;
+    gap: 0.15rem;
+  }
+
+  .epg-ch-top-row {
+    justify-content: center;
+    gap: 0.18rem;
+  }
+
+  .epg-ch-top-row .ch-number-badge {
+    font-size: 0.62rem !important;
+    padding: 0.05rem 0.25rem !important;
+    min-width: 18px !important;
+  }
+
+  .epg-ch-top-row .badge-radio {
+    font-size: 0.58rem;
+    padding: 0.04rem 0.2rem;
   }
 
   .epg-ch-cell-name {
@@ -4421,15 +4466,11 @@ a.btn {
     overflow: hidden;
     text-overflow: ellipsis;
     text-align: center;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.1rem;
+    display: block;
     line-height: 1.15;
   }
 
   .epg-ch-name-text {
-    flex: 0 0 auto;
     display: block;
     width: 100%;
     max-width: 100%;
@@ -4449,14 +4490,9 @@ a.btn {
     object-position: center;
   }
 
-  .epg-ch-cell-name .badge {
-    margin-right: 0 !important;
-    font-size: 0.62rem !important;
-    padding: 0.05rem 0.25rem !important;
-  }
-
   .epg-playing-badge {
-    display: none !important;
+    font-size: 0.54rem;
+    padding: 0.04rem 0.18rem;
   }
 
   .epg-channel-cell.is-playing {

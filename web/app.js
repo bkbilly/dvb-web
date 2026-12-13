@@ -4868,14 +4868,20 @@ function renderChannelsColumn() {
       }
     };
 
-    const conflictIndicator = conflict ? 
+    const conflictIndicator = conflict ?
       `<span class="epg-conflict-icon" title="${conflict.reason}">⚠️</span>` : '';
-    const radioTag = c.is_radio ? ' <span title="Radio Station" style="font-size:0.75rem;">📻</span>' : '';
-    const playingBadge = isPlaying ? ' <span class="epg-playing-badge" title="Currently Playing">▶ Live</span>' : '';
+    const radioTag = c.is_radio ? '<span class="badge-radio" title="Radio Station">📻</span>' : '';
+    const playingBadge = isPlaying ? '<span class="epg-playing-badge" title="Currently Playing">▶ Live</span>' : '';
 
     cell.innerHTML = `
       <div class="epg-ch-cell-info">
-        <div class="epg-ch-cell-name" title="${c.number}. ${c.name}"><span class="badge" style="font-size:0.7rem; padding:0.12rem 0.35rem; margin-right:0.25rem;">${c.number}</span><span class="epg-ch-name-text">${escapeHtml(c.name)}</span>${radioTag} ${conflictIndicator}${playingBadge}</div>
+        <div class="epg-ch-top-row">
+          <span class="badge ch-badge ch-number-badge">${c.number}</span>
+          ${radioTag}${conflictIndicator}${playingBadge}
+        </div>
+        <div class="epg-ch-cell-name" title="${c.number}. ${escapeHtml(c.name)}">
+          <span class="epg-ch-name-text">${escapeHtml(c.name)}</span>
+        </div>
       </div>
     `;
     syncChannelCardBgLogo(cell, c.logo_url);
@@ -4891,15 +4897,15 @@ function updateEPGPlayingHighlight() {
     const isPlaying = activeId !== null && chId === activeId;
     cell.classList.toggle('is-playing', isPlaying);
 
-    const nameEl = cell.querySelector('.epg-ch-cell-name');
+    const topRow = cell.querySelector('.epg-ch-top-row') || cell.querySelector('.epg-ch-cell-name');
     let badge = cell.querySelector('.epg-playing-badge');
     if (isPlaying) {
-      if (!badge && nameEl) {
+      if (!badge && topRow) {
         badge = document.createElement('span');
         badge.className = 'epg-playing-badge';
         badge.title = 'Currently Playing';
         badge.innerHTML = '▶ Live';
-        nameEl.appendChild(badge);
+        topRow.appendChild(badge);
       }
     } else if (badge) {
       badge.remove();
