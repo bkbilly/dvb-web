@@ -102,20 +102,30 @@
 
             <!-- Radio Broadcast Overlay Card -->
             <div id="radio-overlay" class="radio-overlay hidden">
+              <img id="radio-ambient-bg" class="radio-ambient-bg hidden" src="" alt="" aria-hidden="true" />
               <div class="radio-card">
                 <div id="radio-station-art" class="radio-station-art">
                   <img id="radio-station-logo" src="" alt="Station Logo" class="radio-station-logo hidden" />
                   <div id="radio-icon-pulse" class="radio-icon-pulse">📻</div>
                 </div>
                 <h2 id="radio-station-name" class="radio-title">Radio Station</h2>
-                <div class="radio-badge-tag">Digital Audio Broadcast</div>
+                <div id="radio-channel-badge" class="radio-badge-tag">Digital Audio Broadcast</div>
                 <div class="radio-meta-container">
                   <div id="radio-track-title" class="radio-track-title">Live Broadcast</div>
                   <div id="radio-track-artist" class="radio-track-artist hidden"></div>
                 </div>
                 <div id="radio-now-playing" class="radio-now-show hidden">Live Audio Stream</div>
+                <div id="radio-progress-wrap" class="radio-progress-wrap hidden">
+                  <div class="radio-progress-times">
+                    <span id="radio-prog-start"></span>
+                    <span id="radio-prog-end"></span>
+                  </div>
+                  <div class="radio-progress-track">
+                    <div id="radio-progress-fill" class="radio-progress-fill"></div>
+                  </div>
+                </div>
                 <div class="radio-equalizer">
-                  <canvas id="radio-eq-canvas" class="radio-eq-canvas" width="240" height="44" aria-hidden="true"></canvas>
+                  <canvas id="radio-eq-canvas" class="radio-eq-canvas" width="300" height="48" aria-hidden="true"></canvas>
                 </div>
               </div>
             </div>

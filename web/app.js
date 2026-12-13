@@ -1170,8 +1170,9 @@ let radioEqRaf = null;
 let radioStreamSource = null;
 let radioAttachedStream = null;
 const radioMediaSources = new WeakMap();
-const radioEqBarCount = 24;
+const radioEqBarCount = 32;
 const radioSmoothedBars = new Float32Array(radioEqBarCount);
+let radioBassLevel = 0;
 
 function attachRadioEqualizerSource() {
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -1266,19 +1267,42 @@ function startRadioEqualizer() {
 
     const gap = 4;
     const barWidth = (w - gap * (radioEqBarCount - 1)) / radioEqBarCount;
-    const grad = ctx.createLinearGradient(0, h, 0, 0);
-    grad.addColorStop(0, '#3b82f6');
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, '#38bdf8');
+    grad.addColorStop(0.5, '#3b82f6');
     grad.addColorStop(1, '#38bdf8');
     ctx.fillStyle = grad;
     ctx.shadowColor = 'rgba(56, 189, 248, 0.35)';
     ctx.shadowBlur = 6;
 
+    // Bass energy (bins 1..5) for subtle artwork glow
+    let bassTarget = 0;
+    if (hasAudioEnergy) {
+      let bassSum = 0;
+      for (let b = 1; b <= 5; b++) bassSum += radioFreqData[b];
+      bassTarget = Math.min(1, (bassSum / (5 * 255)) * 1.25);
+    }
+    radioBassLevel = bassTarget > radioBassLevel
+      ? radioBassLevel + (bassTarget - radioBassLevel) * 0.4
+      : radioBassLevel + (bassTarget - radioBassLevel) * 0.15;
+
+    const artEl = document.getElementById('radio-station-art');
+    if (artEl) {
+      const scale = 1 + radioBassLevel * 0.05;
+      const glowAlpha = (0.25 + radioBassLevel * 0.45).toFixed(2);
+      const glowSpread = Math.round(30 + radioBassLevel * 28);
+      artEl.style.transform = `scale(${scale.toFixed(3)})`;
+      artEl.style.boxShadow = `0 16px 36px -8px rgba(0, 0, 0, 0.65), 0 0 ${glowSpread}px rgba(59, 130, 246, ${glowAlpha})`;
+    }
+
     const t = ts * 0.003;
+    const halfSpan = (radioEqBarCount - 1) / 2;
     for (let i = 0; i < radioEqBarCount; i++) {
-      let target = 0.14 + 0.08 * Math.sin(t + i * 0.45);
+      // Center-mirrored: 0 at center (bass/low-mids), 1 at outer edges (highs)
+      const distFromCenter = Math.abs(i - halfSpan) / halfSpan;
+      let target = (0.14 + 0.08 * Math.sin(t - distFromCenter * 3.5)) * (1 - distFromCenter * 0.35);
       if (hasAudioEnergy) {
-        // Map bars across lower-to-mid audible bins (1..32)
-        const binIdx = 1 + Math.floor((i / radioEqBarCount) * 28);
+        const binIdx = 1 + Math.floor(distFromCenter * 24);
         const norm = radioFreqData[binIdx] / 255;
         target = Math.max(0.1, Math.min(1, Math.pow(norm, 0.85)));
       }
@@ -1290,7 +1314,7 @@ function startRadioEqualizer() {
 
       const barH = Math.max(4, smoothed * (h - 4));
       const x = i * (barWidth + gap);
-      const y = h - barH;
+      const y = (h - barH) / 2;
       drawRoundedBar(ctx, x, y, barWidth, barH, 3);
     }
 
@@ -1311,6 +1335,12 @@ function stopRadioEqualizer() {
     radioAttachedStream = null;
   }
   radioSmoothedBars.fill(0);
+  radioBassLevel = 0;
+  const artEl = document.getElementById('radio-station-art');
+  if (artEl) {
+    artEl.style.transform = '';
+    artEl.style.boxShadow = '';
+  }
 }
 
 function updateRadioOverlay(channel) {
@@ -1322,9 +1352,10 @@ function updateRadioOverlay(channel) {
     overlay.classList.remove('hidden');
     startRadioEqualizer();
 
-    // Station Image (Logo) with fallback to animated icon
+    // Station Image (Logo) + Ambient Backdrop with fallback to animated icon
     const logoEl = document.getElementById('radio-station-logo');
     const iconEl = document.getElementById('radio-icon-pulse');
+    const ambientEl = document.getElementById('radio-ambient-bg');
     if (channel.logo_url) {
       if (logoEl) {
         logoEl.src = channel.logo_url;
@@ -1334,15 +1365,30 @@ function updateRadioOverlay(channel) {
           if (iconEl) iconEl.classList.remove('hidden');
         };
       }
+      if (ambientEl) {
+        ambientEl.src = channel.logo_url;
+        ambientEl.classList.remove('hidden');
+        ambientEl.onerror = () => ambientEl.classList.add('hidden');
+      }
       if (iconEl) iconEl.classList.add('hidden');
     } else {
       if (logoEl) logoEl.classList.add('hidden');
+      if (ambientEl) {
+        ambientEl.removeAttribute('src');
+        ambientEl.classList.add('hidden');
+      }
       if (iconEl) iconEl.classList.remove('hidden');
     }
 
-    // Station Name
+    // Station Name & Channel Badge
     const stationName = document.getElementById('radio-station-name');
     if (stationName) stationName.textContent = channel.name;
+    const badgeEl = document.getElementById('radio-channel-badge');
+    if (badgeEl) {
+      badgeEl.textContent = channel.number
+        ? `CH ${channel.number} • Digital Audio Broadcast`
+        : 'Digital Audio Broadcast';
+    }
 
     // Track Title and Artist (from DVB EIT broadcast metadata)
     const { title, artist } = parseRadioMetadata(channel, currentLanguage);
@@ -1362,6 +1408,31 @@ function updateRadioOverlay(channel) {
     }
     if (nowPlaying) {
       nowPlaying.textContent = artist ? `${artist} - ${title}` : title;
+    }
+
+    // EPG Program Progress Bar
+    const progWrap = document.getElementById('radio-progress-wrap');
+    const progStart = document.getElementById('radio-prog-start');
+    const progEnd = document.getElementById('radio-prog-end');
+    const progFill = document.getElementById('radio-progress-fill');
+    if (progWrap && progFill) {
+      const np = channel.now_playing;
+      if (np && np.start_time && np.end_time) {
+        const startMs = new Date(np.start_time).getTime();
+        const endMs = new Date(np.end_time).getTime();
+        const nowMs = Date.now();
+        if (endMs > startMs) {
+          const pct = Math.max(0, Math.min(100, ((nowMs - startMs) / (endMs - startMs)) * 100));
+          progFill.style.width = `${pct.toFixed(1)}%`;
+          if (progStart) progStart.textContent = new Date(startMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          if (progEnd) progEnd.textContent = new Date(endMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          progWrap.classList.remove('hidden');
+        } else {
+          progWrap.classList.add('hidden');
+        }
+      } else {
+        progWrap.classList.add('hidden');
+      }
     }
 
     if (arWrap) arWrap.classList.add('hidden');
