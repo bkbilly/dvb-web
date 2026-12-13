@@ -95,7 +95,7 @@
               <div class="standby-card">
                 <span id="standby-icon" class="standby-icon">💤</span>
                 <h3 id="standby-title">Tuner is in Standby (0% CPU)</h3>
-                <p id="standby-desc">Select any channel below to wake the tuner and start instant streaming.</p>
+                <p id="standby-desc">Select any channel from the list to wake the tuner and start instant streaming.</p>
                 <button id="btn-standby-action" class="btn btn-primary hidden" style="margin-top:1rem;">Reconnect Stream</button>
               </div>
             </div>
@@ -115,14 +115,7 @@
                 </div>
                 <div id="radio-now-playing" class="radio-now-show hidden">Live Audio Stream</div>
                 <div class="radio-equalizer">
-                  <span class="eq-bar bar-1"></span>
-                  <span class="eq-bar bar-2"></span>
-                  <span class="eq-bar bar-3"></span>
-                  <span class="eq-bar bar-4"></span>
-                  <span class="eq-bar bar-5"></span>
-                  <span class="eq-bar bar-6"></span>
-                  <span class="eq-bar bar-7"></span>
-                  <span class="eq-bar bar-8"></span>
+                  <canvas id="radio-eq-canvas" class="radio-eq-canvas" width="240" height="44" aria-hidden="true"></canvas>
                 </div>
               </div>
             </div>
@@ -130,6 +123,7 @@
             <!-- Stream Tuning / Buffering Loader -->
             <div id="stream-loader" class="stream-loader hidden">
               <div class="loader-card">
+                <img id="loader-channel-logo" class="loader-channel-logo hidden" src="" alt="" />
                 <div class="spinner"></div>
                 <div class="loader-info">
                   <h4 id="loader-channel-name">Tuning Channel...</h4>

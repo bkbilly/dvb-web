@@ -1163,6 +1163,156 @@ function parseRadioMetadata(channel, lang) {
   };
 }
 
+let radioAudioCtx = null;
+let radioAnalyser = null;
+let radioFreqData = null;
+let radioEqRaf = null;
+let radioStreamSource = null;
+let radioAttachedStream = null;
+const radioMediaSources = new WeakMap();
+const radioEqBarCount = 24;
+const radioSmoothedBars = new Float32Array(radioEqBarCount);
+
+function attachRadioEqualizerSource() {
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx || !video) return;
+
+  try {
+    if (!radioAudioCtx) {
+      radioAudioCtx = new AudioCtx();
+    }
+    if (!radioAnalyser) {
+      radioAnalyser = radioAudioCtx.createAnalyser();
+      radioAnalyser.fftSize = 128;
+      radioAnalyser.smoothingTimeConstant = 0.78;
+      radioFreqData = new Uint8Array(radioAnalyser.frequencyBinCount);
+    }
+
+    const mediaStream = video.srcObject;
+    if (mediaStream && typeof mediaStream.getAudioTracks === 'function' && mediaStream.getAudioTracks().length > 0) {
+      if (radioAttachedStream !== mediaStream) {
+        if (radioStreamSource) {
+          try { radioStreamSource.disconnect(); } catch (_) {}
+          radioStreamSource = null;
+        }
+        radioStreamSource = radioAudioCtx.createMediaStreamSource(mediaStream);
+        radioStreamSource.connect(radioAnalyser);
+        radioAttachedStream = mediaStream;
+      }
+    } else if (video.currentSrc || video.src) {
+      if (!radioMediaSources.has(video)) {
+        const elSource = radioAudioCtx.createMediaElementSource(video);
+        elSource.connect(radioAnalyser);
+        radioAnalyser.connect(radioAudioCtx.destination);
+        radioMediaSources.set(video, elSource);
+      }
+    }
+
+    if (radioAudioCtx.state === 'suspended') {
+      radioAudioCtx.resume().catch(() => {});
+    }
+  } catch (err) {
+    // Fallback to gentle idle wave if Web Audio cannot attach
+  }
+}
+
+function drawRoundedBar(ctx, x, y, width, height, radius) {
+  const r = Math.min(radius, width / 2, height / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + width - r, y);
+  ctx.quadraticCurveTo(x + width, y, x + width, y + r);
+  ctx.lineTo(x + width, y + height - r);
+  ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
+  ctx.lineTo(x + r, y + height);
+  ctx.quadraticCurveTo(x, y + height, x, y + height - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function startRadioEqualizer() {
+  const canvas = document.getElementById('radio-eq-canvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  if (radioEqRaf) cancelAnimationFrame(radioEqRaf);
+
+  const renderFrame = (ts) => {
+    const overlay = document.getElementById('radio-overlay');
+    if (!overlay || overlay.classList.contains('hidden')) {
+      radioEqRaf = null;
+      return;
+    }
+
+    attachRadioEqualizerSource();
+
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    let hasAudioEnergy = false;
+    if (radioAnalyser && radioFreqData && radioAudioCtx && radioAudioCtx.state === 'running' && video && !video.paused && !video.muted) {
+      radioAnalyser.getByteFrequencyData(radioFreqData);
+      for (let i = 0; i < radioFreqData.length; i++) {
+        if (radioFreqData[i] > 2) {
+          hasAudioEnergy = true;
+          break;
+        }
+      }
+    }
+
+    const gap = 4;
+    const barWidth = (w - gap * (radioEqBarCount - 1)) / radioEqBarCount;
+    const grad = ctx.createLinearGradient(0, h, 0, 0);
+    grad.addColorStop(0, '#3b82f6');
+    grad.addColorStop(1, '#38bdf8');
+    ctx.fillStyle = grad;
+    ctx.shadowColor = 'rgba(56, 189, 248, 0.35)';
+    ctx.shadowBlur = 6;
+
+    const t = ts * 0.003;
+    for (let i = 0; i < radioEqBarCount; i++) {
+      let target = 0.14 + 0.08 * Math.sin(t + i * 0.45);
+      if (hasAudioEnergy) {
+        // Map bars across lower-to-mid audible bins (1..32)
+        const binIdx = 1 + Math.floor((i / radioEqBarCount) * 28);
+        const norm = radioFreqData[binIdx] / 255;
+        target = Math.max(0.1, Math.min(1, Math.pow(norm, 0.85)));
+      }
+
+      // Smooth rise and decay
+      const prev = radioSmoothedBars[i];
+      const smoothed = target > prev ? prev + (target - prev) * 0.45 : prev + (target - prev) * 0.18;
+      radioSmoothedBars[i] = smoothed;
+
+      const barH = Math.max(4, smoothed * (h - 4));
+      const x = i * (barWidth + gap);
+      const y = h - barH;
+      drawRoundedBar(ctx, x, y, barWidth, barH, 3);
+    }
+
+    radioEqRaf = requestAnimationFrame(renderFrame);
+  };
+
+  radioEqRaf = requestAnimationFrame(renderFrame);
+}
+
+function stopRadioEqualizer() {
+  if (radioEqRaf) {
+    cancelAnimationFrame(radioEqRaf);
+    radioEqRaf = null;
+  }
+  if (radioStreamSource) {
+    try { radioStreamSource.disconnect(); } catch (_) {}
+    radioStreamSource = null;
+    radioAttachedStream = null;
+  }
+  radioSmoothedBars.fill(0);
+}
+
 function updateRadioOverlay(channel) {
   const overlay = document.getElementById('radio-overlay');
   const arWrap = document.getElementById('aspect-dropdown-wrap');
@@ -1170,6 +1320,7 @@ function updateRadioOverlay(channel) {
 
   if (channel && channel.is_radio) {
     overlay.classList.remove('hidden');
+    startRadioEqualizer();
 
     // Station Image (Logo) with fallback to animated icon
     const logoEl = document.getElementById('radio-station-logo');
@@ -1215,6 +1366,7 @@ function updateRadioOverlay(channel) {
 
     if (arWrap) arWrap.classList.add('hidden');
   } else {
+    stopRadioEqualizer();
     overlay.classList.add('hidden');
     if (arWrap) arWrap.classList.remove('hidden');
   }
@@ -1342,7 +1494,7 @@ function resetStandbyCard() {
 
   if (standbyIcon) standbyIcon.textContent = '💤';
   if (standbyTitle) standbyTitle.textContent = 'Tuner is in Standby (0% CPU)';
-  if (standbyDesc) standbyDesc.textContent = 'Select any channel below to wake the tuner and start instant streaming.';
+  if (standbyDesc) standbyDesc.textContent = 'Select any channel from the list to wake the tuner and start instant streaming.';
   if (standbyAction) standbyAction.classList.add('hidden');
 
   const alertEl = document.getElementById('stream-alert');
@@ -1415,9 +1567,21 @@ function startStream(channel) {
 
   standbyOverlay.classList.add('hidden');
   const streamLoader = document.getElementById('stream-loader');
+  const loaderChannelLogo = document.getElementById('loader-channel-logo');
   const loaderChannelName = document.getElementById('loader-channel-name');
   const loaderChannelDesc = document.getElementById('loader-channel-desc');
   if (streamLoader) {
+    if (loaderChannelLogo) {
+      if (channel.logo_url) {
+        loaderChannelLogo.alt = channel.name || '';
+        loaderChannelLogo.onerror = () => loaderChannelLogo.classList.add('hidden');
+        loaderChannelLogo.src = channel.logo_url;
+        loaderChannelLogo.classList.remove('hidden');
+      } else {
+        loaderChannelLogo.removeAttribute('src');
+        loaderChannelLogo.classList.add('hidden');
+      }
+    }
     if (loaderChannelName) loaderChannelName.textContent = `Tuning ${channel.number}. ${channel.name}...`;
     if (loaderChannelDesc) loaderChannelDesc.textContent = 'Locking DVB frequency & buffering stream';
     streamLoader.classList.remove('hidden');
@@ -4643,6 +4807,7 @@ function renderChannelsColumn() {
         <div class="epg-ch-cell-name" title="${c.number}. ${c.name}"><span class="badge" style="font-size:0.7rem; padding:0.12rem 0.35rem; margin-right:0.25rem;">${c.number}</span><span class="epg-ch-name-text">${escapeHtml(c.name)}</span>${radioTag} ${conflictIndicator}${playingBadge}</div>
       </div>
     `;
+    syncChannelCardBgLogo(cell, c.logo_url);
     fragment.appendChild(cell);
   });
   col.appendChild(fragment);
@@ -7383,6 +7548,20 @@ function getRecordingChannelName(r) {
   return `Channel ${r.channel_id}`;
 }
 
+function getRecordingChannelLogo(r) {
+  if (r.channel_logo) return r.channel_logo;
+  if (channels && channels.length > 0) {
+    const byId = channels.find(c => c.id === r.channel_id && c.logo_url);
+    if (byId) return byId.logo_url;
+    const chName = getRecordingChannelName(r);
+    if (chName) {
+      const byName = channels.find(c => c.name === chName && c.logo_url);
+      if (byName) return byName.logo_url;
+    }
+  }
+  return '';
+}
+
 function renderRecordingsStats() {
   const statCount = document.getElementById('stat-total-count');
   const statSize = document.getElementById('stat-total-size');
@@ -7597,6 +7776,7 @@ function renderRecordingsList() {
             <button class="btn-rec-action stop-btn" data-id="${r.id}">⏹ Stop Recording</button>
           </div>
         `;
+        syncChannelCardBgLogo(card, getRecordingChannelLogo(r));
         card.querySelector('.stop-btn').onclick = async (e) => {
           e.stopPropagation();
           const confirmed = await showConfirm(`Stop recording "${r.title}"?`, 'Stop Recording', 'Stop Recording', true);
@@ -7649,6 +7829,7 @@ function renderRecordingsList() {
             <button class="btn-rec-action del-btn" data-id="${r.id}">❌ Cancel Timer</button>
           </div>
         `;
+        syncChannelCardBgLogo(card, getRecordingChannelLogo(r));
         card.querySelector('.del-btn').onclick = async (e) => {
           e.stopPropagation();
           const confirmed = await showConfirm(`Cancel scheduled recording for "${r.title}"?`, 'Cancel Timer', 'Cancel Timer', true);
@@ -7759,6 +7940,7 @@ function renderRecordingsList() {
             <button class="btn-rec-action del-btn" data-id="${r.id}">🗑 Delete</button>
           </div>
         `;
+        syncChannelCardBgLogo(card, getRecordingChannelLogo(r));
 
         if (!isFailed) {
           card.onclick = (e) => {
